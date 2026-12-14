@@ -25,6 +25,8 @@ function App() {
   const [compositionNotes,setCompositionNotes] = React.useState("");
   const [currentComposition,setCurrentComposition] = React.useState(null);
   const [compositionLoading,setCompositionLoading] = React.useState(false);
+  const [burnWarnings,setBurnWarnings] = React.useState([]);
+  const [burnChecking,setBurnChecking] = React.useState(false);
   const [publishedCompositions,setPublishedCompositions] = React.useState([]);
   const [chosenMatch,setChosenMatch] = React.useState("");
   const [chosenPlayer,setChosenPlayer] = React.useState("");
@@ -88,6 +90,44 @@ function App() {
   const presentPlayers = players
     .filter(p=>(!selectedMatch?.category_id || categoryId(p)===selectedMatch.category_id) && statusOf(playerId(p))==="present")
     .sort((a,b)=>playerName(a).localeCompare(playerName(b),"fr"));
+
+  React.useEffect(()=>{
+    let cancelled=false;
+    async function checkBurns(){
+      if(tab!=="admin" || !session || adminSection!=="compositions" || !selectedMatch?.team_id || !selectedMatch?.match_date || compositionPlayerIds.length===0){
+        setBurnWarnings([]);
+        setBurnChecking(false);
+        return;
+      }
+      setBurnChecking(true);
+      setBurnWarnings([]);
+      try{
+        const results=await Promise.all(compositionPlayerIds.map(async id=>{
+          const {data,error:rpcError}=await supabase.rpc("check_player_burn",{
+            p_player_id:id,
+            p_team_id:selectedMatch.team_id,
+            p_match_date:selectedMatch.match_date,
+            p_match_id:chosenMatch
+          });
+          if(rpcError)throw rpcError;
+          const result=Array.isArray(data)?data[0]:data;
+          return result?.burn_warning?{
+            playerId:id,
+            name:players.find(p=>playerId(p)===id)?playerName(players.find(p=>playerId(p)===id)):"Joueur",
+            higherMatches:Number(result.higher_matches||0),
+            message:result.warning_message
+          }:null;
+        }));
+        if(!cancelled)setBurnWarnings(results.filter(Boolean));
+      }catch(e){
+        if(!cancelled)setError("Impossible de vérifier le brûlage : "+(e.message||"erreur inconnue"));
+      }finally{
+        if(!cancelled)setBurnChecking(false);
+      }
+    }
+    checkBurns();
+    return ()=>{cancelled=true;};
+  },[tab,session,adminSection,chosenMatch,selectedMatch?.team_id,selectedMatch?.match_date,compositionPlayerIds,players]);
 
   async function loadComposition(matchId=chosenMatch){
     if(!session || !matchId)return;
@@ -379,6 +419,8 @@ function App() {
                 {matches.length===0 ? <p className="muted">Aucune rencontre programmée. Ajoute d'abord un match dans la rubrique Rencontres.</p> : <>
                   <label>Rencontre<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
                   {selectedMatch&&<div className="match-info"><b>{teams.find(t=>t.id===selectedMatch.team_id)?.name||"Équipe"} contre {selectedMatch.opponent}</b><span>{categories.find(c=>c.id===selectedMatch.category_id)?.name||"Catégorie"}</span></div>}
+                  {burnChecking&&<p className="hint">Vérification des règles de brûlage…</p>}
+                  {burnWarnings.length>0&&<div className="alert error"><AlertCircle size={18}/><div><b>Attention : alerte de brûlage</b>{burnWarnings.map(w=><p key={w.playerId}>{w.name} : {w.higherMatches} matchs joués dans une division supérieure pendant cette phase. {w.message}</p>)}<p className="hint">Cette alerte est informative : elle ne bloque pas la sélection du joueur.</p></div></div>}
                   {compositionLoading?<p className="muted">Chargement de la composition…</p>:<>
                     {currentComposition&&<p className="hint">Composition existante : version {currentComposition.version} · {currentComposition.status==="draft"?"Brouillon":"Publiée"}. Enregistrer après modification mettra à jour le brouillon ou créera une nouvelle version si la composition est déjà publiée.</p>}
                     <h3>Joueurs présents ({presentPlayers.length})</h3>
