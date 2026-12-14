@@ -186,7 +186,7 @@ function App() {
     setBusy(true);setError("");setNotice("");
     try{
       let composition=currentComposition;
-      if(!composition || composition.status!=="draft"){
+      if(!composition){
         const {data: versions,error:versionError}=await supabase.from("compositions").select("version").eq("match_id",chosenMatch).eq("team_id",selectedMatch.team_id).order("version",{ascending:false}).limit(1);
         if(versionError)throw versionError;
         const nextVersion=(versions?.[0]?.version||0)+1;
@@ -194,6 +194,22 @@ function App() {
         if(createError)throw createError;
         composition=created;
       }else{
+        // Une composition publiée est repassée en brouillon avant modification.
+        // On archive ses anciens enregistrements de brûlage : seule la composition
+        // finalement republiée doit compter pour cette rencontre.
+        if(composition.status==="published"){
+          const {error:archiveError}=await supabase.from("burn_match_records")
+            .update({archived_at:new Date().toISOString()})
+            .eq("match_id",chosenMatch)
+            .is("archived_at",null);
+          if(archiveError)throw archiveError;
+          const {error:draftError}=await supabase.from("compositions")
+            .update({status:"draft"})
+            .eq("id",composition.id);
+          if(draftError)throw draftError;
+          composition={...composition,status:"draft"};
+          setCurrentComposition(composition);
+        }
         const {error:updateError}=await supabase.from("compositions").update({notes:compositionNotes.trim()||null}).eq("id",composition.id);
         if(updateError)throw updateError;
         const {error:deletePlayersError}=await supabase.from("composition_players").delete().eq("composition_id",composition.id);
@@ -208,6 +224,7 @@ function App() {
         setNotice("Composition publiée. Les joueurs peuvent maintenant la consulter.");
       }else setNotice("Brouillon de composition enregistré.");
       await loadComposition(chosenMatch);
+      await load();
     }catch(e){setError(e.message||"Erreur lors de l'enregistrement de la composition.");}
     finally{setBusy(false);}
   }
@@ -576,7 +593,7 @@ function App() {
                   {burnChecking&&<p className="hint">Vérification des règles de brûlage…</p>}
                   {burnWarnings.length>0&&<div className="alert error"><AlertCircle size={18}/><div><b>Attention : alerte de brûlage</b>{burnWarnings.map(w=><p key={w.playerId}>{w.name} : {w.higherMatches} matchs joués dans une division supérieure pendant cette phase. {w.message}</p>)}<p className="hint">Cette alerte est informative : elle ne bloque pas la sélection du joueur.</p></div></div>}
                   {compositionLoading?<p className="muted">Chargement de la composition…</p>:<>
-                    {currentComposition&&<p className="hint">Composition existante : version {currentComposition.version} · {currentComposition.status==="draft"?"Brouillon":"Publiée"}. Enregistrer après modification mettra à jour le brouillon ou créera une nouvelle version si la composition est déjà publiée.</p>}
+                    {currentComposition&&<p className="hint">Composition existante : {currentComposition.status==="draft"?"Brouillon":"Publiée"}. Toute modification remplace cette composition ; seule la version finalement publiée sera visible.</p>}
                     <h3>Joueurs présents ({presentPlayers.length})</h3>
                     {presentPlayers.length===0?<p className="muted">Aucun joueur n'a encore répondu « Présent » pour cette rencontre.</p>:<div className="attendance-list">{presentPlayers.map(p=><label className="person" key={playerId(p)}><span><input type="checkbox" checked={compositionPlayerIds.includes(playerId(p))} onChange={()=>toggleCompositionPlayer(playerId(p))}/> {playerName(p)}</span><span className="pill green">Présent</span></label>)}</div>}
                     <h3>Sans réponse ({unansweredPlayers.length})</h3>
