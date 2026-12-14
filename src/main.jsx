@@ -99,9 +99,12 @@ function App() {
   const playerChoices = players.filter(p=>!selectedMatch?.category_id || !categoryId(p) || categoryId(p)===selectedMatch.category_id);
   const attendanceForMatch = attendance.filter(a=>a.match_id===chosenMatch);
   const statusOf = id => attendanceForMatch.find(a=>a.player_id===id)?.status;
-  const presentPlayers = players
-    .filter(p=>(!selectedMatch?.category_id || categoryId(p)===selectedMatch.category_id) && statusOf(playerId(p))==="present")
+  const matchPlayers = players
+    .filter(p=>!selectedMatch?.category_id || categoryId(p)===selectedMatch.category_id)
     .sort((a,b)=>playerName(a).localeCompare(playerName(b),"fr"));
+  const presentPlayers = matchPlayers.filter(p=>statusOf(playerId(p))==="present");
+  const unansweredPlayers = matchPlayers.filter(p=>!statusOf(playerId(p)));
+  const absentPlayers = matchPlayers.filter(p=>statusOf(playerId(p))==="absent");
 
   React.useEffect(()=>{
     let cancelled=false;
@@ -575,7 +578,11 @@ function App() {
                   {compositionLoading?<p className="muted">Chargement de la composition…</p>:<>
                     {currentComposition&&<p className="hint">Composition existante : version {currentComposition.version} · {currentComposition.status==="draft"?"Brouillon":"Publiée"}. Enregistrer après modification mettra à jour le brouillon ou créera une nouvelle version si la composition est déjà publiée.</p>}
                     <h3>Joueurs présents ({presentPlayers.length})</h3>
-                    {presentPlayers.length===0?<p className="muted">Aucun joueur n'a encore répondu « Présent » pour cette rencontre.</p>:<div className="attendance-list">{presentPlayers.map(p=><label className="person" key={playerId(p)}><span><input type="checkbox" checked={compositionPlayerIds.includes(playerId(p))} onChange={()=>toggleCompositionPlayer(playerId(p))}/> {playerName(p)}</span></label>)}</div>}
+                    {presentPlayers.length===0?<p className="muted">Aucun joueur n'a encore répondu « Présent » pour cette rencontre.</p>:<div className="attendance-list">{presentPlayers.map(p=><label className="person" key={playerId(p)}><span><input type="checkbox" checked={compositionPlayerIds.includes(playerId(p))} onChange={()=>toggleCompositionPlayer(playerId(p))}/> {playerName(p)}</span><span className="pill green">Présent</span></label>)}</div>}
+                    <h3>Sans réponse ({unansweredPlayers.length})</h3>
+                    {unansweredPlayers.length===0?<p className="muted">Tous les joueurs ont répondu.</p>:<div className="attendance-list">{unansweredPlayers.map(p=><label className="person" key={playerId(p)}><span><input type="checkbox" checked={compositionPlayerIds.includes(playerId(p))} onChange={()=>toggleCompositionPlayer(playerId(p))}/> {playerName(p)}</span><span className="pill">Sans réponse</span></label>)}</div>}
+                    <h3>Joueurs absents ({absentPlayers.length})</h3>
+                    {absentPlayers.length===0?<p className="muted">Aucun joueur absent déclaré.</p>:<div className="attendance-list">{absentPlayers.map(p=><div className="person" key={playerId(p)}><b>{playerName(p)}</b><span className="pill red">Absent</span></div>)}</div>}
                     <h3>Ordre de la composition ({compositionPlayerIds.length})</h3>
                     {compositionPlayerIds.length===0?<p className="muted">Coche les joueurs retenus ci-dessus.</p>:<div className="attendance-list">{compositionPlayerIds.map((id,index)=>{const p=players.find(x=>playerId(x)===id);return <div className="person" key={id}><b>{index+1}. {p?playerName(p):"Joueur"}</b><span><button type="button" className="ghost" disabled={busy||index===0} onClick={()=>moveCompositionPlayer(id,-1)}>↑</button> <button type="button" className="ghost" disabled={busy||index===compositionPlayerIds.length-1} onClick={()=>moveCompositionPlayer(id,1)}>↓</button></span></div>})}</div>}
                     <label>Notes (facultatif)<textarea rows="3" value={compositionNotes} onChange={e=>setCompositionNotes(e.target.value)} placeholder="Informations pour l'équipe…"/></label>
