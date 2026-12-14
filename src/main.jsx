@@ -30,6 +30,8 @@ function App() {
   const [burnRecords,setBurnRecords] = React.useState([]);
   const [burnCategoryFilter,setBurnCategoryFilter] = React.useState("all");
   const [publishedCompositions,setPublishedCompositions] = React.useState([]);
+  const [compositionStatuses,setCompositionStatuses] = React.useState([]);
+  const [dashboardCategory,setDashboardCategory] = React.useState("all");
   const [chosenMatch,setChosenMatch] = React.useState("");
   const [chosenPlayer,setChosenPlayer] = React.useState("");
   const [status,setStatus] = React.useState("");
@@ -75,15 +77,19 @@ function App() {
       if(!chosenMatch && match.data?.length) setChosenMatch(match.data[0].id);
       if(!chosenPlayer && rosterRows.length) setChosenPlayer(rosterRows[0].player_id || rosterRows[0].id);
       if(session){
-        const [a,b]=await Promise.all([
+        const [a,b,c]=await Promise.all([
           supabase.from("attendance").select("*"),
-          supabase.from("burn_match_records").select("*").order("match_date",{ascending:false})
+          supabase.from("burn_match_records").select("*").order("match_date",{ascending:false}),
+          supabase.from("compositions").select("id, match_id, team_id, status, version").order("version",{ascending:false})
         ]);
         if(!a.error)setAttendance(a.data||[]);
         if(b.error)throw b.error;
+        if(c.error)throw c.error;
         setBurnRecords(b.data||[]);
+        setCompositionStatuses(c.data||[]);
       } else {
         setBurnRecords([]);
+        setCompositionStatuses([]);
       }
     } catch(e){setError(e.message||"Impossible de charger les données.");}
     finally{setLoading(false);}
@@ -449,18 +455,59 @@ function App() {
         {adminSection==="home" ? (
           <>
             <section className="panel">
-              <div className="section-title">
-                <div><div className="eyebrow">Administration</div><h2>Tableau de bord</h2></div>
+              <div className="section-title" style={{alignItems:"center",gap:12,flexWrap:"wrap"}}>
+                <div><div className="eyebrow">Administration</div><h2>Tableau de bord des rencontres</h2><p className="muted">Vue d'ensemble des prochaines rencontres et de l'état des compositions.</p></div>
                 <span className="connected">Connecté : {session.user.email}</span>
               </div>
-              <div className="stats">
-                <div><b>{players.length}</b><span>joueurs visibles</span></div>
-                <div><b>{teams.length}</b><span>équipes</span></div>
-                <div><b>{matches.length}</b><span>matchs</span></div>
-              </div>
+              {(()=>{
+                const today=new Date().toISOString().slice(0,10);
+                const upcoming=matches.filter(m=>m.match_date>=today).filter(m=>dashboardCategory==="all"||teams.find(t=>t.id===m.team_id)?.category_id===dashboardCategory).sort((a,b)=>a.match_date.localeCompare(b.match_date));
+                const summaries=upcoming.map(m=>{
+                  const team=teams.find(t=>t.id===m.team_id);
+                  const roster=players.filter(p=>!team?.category_id||!categoryId(p)||categoryId(p)===team.category_id);
+                  const replies=attendance.filter(a=>a.match_id===m.id);
+                  const present=replies.filter(a=>a.status==="present").length;
+                  const absent=replies.filter(a=>a.status==="absent").length;
+                  const unanswered=Math.max(0,roster.length-present-absent);
+                  const comps=compositionStatuses.filter(c=>c.match_id===m.id&&c.team_id===m.team_id);
+                  const comp=comps.find(c=>c.status==="published")||comps.find(c=>c.status==="draft");
+                  return {match:m,team,category:categories.find(c=>c.id===team?.category_id),present,absent,unanswered,composition:comp?.status||"none"};
+                });
+                const totals=summaries.reduce((a,x)=>({present:a.present+x.present,absent:a.absent+x.absent,unanswered:a.unanswered+x.unanswered}),{present:0,absent:0,unanswered:0});
+                const statStyle={display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(155px,1fr))",gap:12,margin:"20px 0"};
+                const cardStyle={borderRadius:14,padding:"16px 18px",background:"#f1f6fc",border:"1px solid #dce7f5"};
+                const pill=(bg,color)=>({display:"inline-block",padding:"5px 10px",borderRadius:18,background:bg,color,fontWeight:700,fontSize:13,whiteSpace:"nowrap"});
+                return <>
+                  <div style={statStyle}>
+                    <div style={{...cardStyle,background:"#eaf3ff"}}><div className="muted">Prochaines rencontres</div><strong style={{fontSize:30}}>{upcoming.length}</strong></div>
+                    <div style={{...cardStyle,background:"#e8f8ee"}}><div style={{color:"#176b37"}}>Présences confirmées</div><strong style={{fontSize:30}}>{totals.present}</strong></div>
+                    <div style={{...cardStyle,background:"#fff0f0"}}><div style={{color:"#a32626"}}>Absences</div><strong style={{fontSize:30}}>{totals.absent}</strong></div>
+                    <div style={{...cardStyle,background:"#fff6df"}}><div style={{color:"#8a5700"}}>Sans réponse</div><strong style={{fontSize:30}}>{totals.unanswered}</strong></div>
+                  </div>
+                  <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:16}}>
+                    <button className={dashboardCategory==="all"?"primary":"ghost"} onClick={()=>setDashboardCategory("all")}>Toutes les équipes</button>
+                    {categories.map(c=><button key={c.id} className={dashboardCategory===c.id?"primary":"ghost"} onClick={()=>setDashboardCategory(c.id)}>{c.name}</button>)}
+                  </div>
+                  <div style={{overflowX:"auto"}}>
+                    <table style={{width:"100%",borderCollapse:"collapse",minWidth:760}}>
+                      <thead><tr style={{background:"#17324f",color:"white",textAlign:"left"}}>{["Date","Équipe","Adversaire","Présences","Absences","Sans réponse","Composition","Action"].map(h=><th key={h} style={{padding:"12px 10px",fontSize:13}}>{h}</th>)}</tr></thead>
+                      <tbody>{summaries.length===0?<tr><td colSpan="8" style={{padding:20,textAlign:"center"}}>Aucune rencontre à venir pour ce filtre.</td></tr>:summaries.map(x=><tr key={x.match.id} style={{borderBottom:"1px solid #e3eaf1"}}>
+                        <td style={{padding:"12px 10px",whiteSpace:"nowrap"}}>{new Date(x.match.match_date+"T12:00:00").toLocaleDateString("fr-FR")}{x.match.match_time?` · ${x.match.match_time}`:""}</td>
+                        <td style={{padding:"12px 10px"}}><b>{x.team?.name||"Équipe"}</b><div className="muted" style={{fontSize:12}}>{x.category?.name||""}</div></td>
+                        <td style={{padding:"12px 10px"}}>{x.match.opponent}</td>
+                        <td style={{padding:"12px 10px"}}><span style={pill("#e1f7e9","#176b37")}>{x.present}</span></td>
+                        <td style={{padding:"12px 10px"}}><span style={pill("#ffe5e5","#a32626")}>{x.absent}</span></td>
+                        <td style={{padding:"12px 10px"}}><span style={pill("#fff0cf","#805000")}>{x.unanswered}</span></td>
+                        <td style={{padding:"12px 10px"}}><span style={x.composition==="published"?pill("#e1f7e9","#176b37"):x.composition==="draft"?pill("#e5efff","#174b91"):pill("#edf0f3","#45515f")}>{x.composition==="published"?"Publiée":x.composition==="draft"?"Brouillon":"À préparer"}</span></td>
+                        <td style={{padding:"12px 10px"}}><button className="ghost" onClick={()=>{setChosenMatch(x.match.id);setAdminSection("compositions");}}>Préparer</button></td>
+                      </tr>)}</tbody>
+                    </table>
+                  </div>
+                </>;
+              })()}
             </section>
             <section className="panel">
-              <h3>Que souhaites-tu gérer ?</h3>
+              <h3>Accès rapides</h3>
               <div className="admin-cards">
                 <button className="admin-card" onClick={()=>setAdminSection("players")}><Users size={26}/><b>Joueurs</b><span>Consulter et ajouter les joueurs</span></button>
                 <button className="admin-card" onClick={()=>setAdminSection("matches")}><CalendarDays size={26}/><b>Rencontres</b><span>Ajouter et supprimer les matchs</span></button>
