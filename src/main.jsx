@@ -43,6 +43,7 @@ function App() {
   const [newTeamCategory,setNewTeamCategory] = React.useState("");
   const [newTeamRank,setNewTeamRank] = React.useState("1");
   const [teamEdits,setTeamEdits] = React.useState({});
+  const [playerCategoryDrafts,setPlayerCategoryDrafts] = React.useState({});
   const [newMatch,setNewMatch] = React.useState({team_id:"",opponent:"",match_date:"",match_time:"",is_home:true});
 
   React.useEffect(()=>{
@@ -70,7 +71,33 @@ function App() {
       if(published.error) throw published.error;
       setPublishedCompositions(published.data||[]);
       const rosterRows=roster.data||[];
-      setPlayers(rosterRows);
+      const categoryRowsByPlayer={};
+      for(const row of rosterRows){
+        const id=row.player_id||row.id;
+        if(!id)continue;
+        if(!categoryRowsByPlayer[id])categoryRowsByPlayer[id]=[];
+        if(row.category_id&&!categoryRowsByPlayer[id].includes(row.category_id))categoryRowsByPlayer[id].push(row.category_id);
+      }
+      let playerRows;
+      if(session){
+        const [allPlayers,playerCategoryRows]=await Promise.all([
+          supabase.from("players").select("*").order("name"),
+          supabase.from("player_categories").select("player_id, category_id")
+        ]);
+        if(allPlayers.error)throw allPlayers.error;
+        if(playerCategoryRows.error)throw playerCategoryRows.error;
+        const map={};
+        for(const row of playerCategoryRows.data||[]){if(!map[row.player_id])map[row.player_id]=[];map[row.player_id].push(row.category_id);}
+        playerRows=(allPlayers.data||[]).map(p=>({...p,category_ids:map[p.id]||[]}));
+      }else{
+        const unique={};
+        for(const row of rosterRows){
+          const id=row.player_id||row.id;
+          if(id&&!unique[id])unique[id]={id,player_id:id,name:row.player_name||row.name,player_name:row.player_name||row.name,category_ids:categoryRowsByPlayer[id]||[]};
+        }
+        playerRows=Object.values(unique);
+      }
+      setPlayers(playerRows);
       setCategories(cat.data||[]);
       setTeams(team.data||[]);
       setMatches(match.data||[]);
@@ -104,11 +131,12 @@ function App() {
   const upcomingMatches = matches.filter(m=>m.match_date>=todayLocal).sort((a,b)=>a.match_date.localeCompare(b.match_date));
   const selectedMatch = matches.find(m=>m.id===chosenMatch);
   const selectedPlayerRow = players.find(p=>playerId(p)===chosenPlayer);
-  const playerChoices = players.filter(p=>!selectedMatch?.category_id || !categoryId(p) || categoryId(p)===selectedMatch.category_id);
+  const playerCategoryIds = p => p.category_ids || (categoryId(p)?[categoryId(p)]:[]);
+  const playerChoices = players.filter(p=>!selectedMatch?.category_id || playerCategoryIds(p).includes(selectedMatch.category_id));
   const attendanceForMatch = attendance.filter(a=>a.match_id===chosenMatch);
   const statusOf = id => attendanceForMatch.find(a=>a.player_id===id)?.status;
   const matchPlayers = players
-    .filter(p=>!selectedMatch?.category_id || categoryId(p)===selectedMatch.category_id)
+    .filter(p=>playerCategoryIds(p).includes(selectedMatch?.category_id))
     .sort((a,b)=>playerName(a).localeCompare(playerName(b),"fr"));
   const presentPlayers = matchPlayers.filter(p=>statusOf(playerId(p))==="present");
   const unansweredPlayers = matchPlayers.filter(p=>!statusOf(playerId(p)));
@@ -263,6 +291,40 @@ function App() {
     if(e2)setError(e2.message);else{setNewPlayer("");setNotice("Joueur ajouté.");await load();}
     setBusy(false);
   }
+
+  async function archivePlayer(player){
+    const id=playerId(player);
+    const name=playerName(player);
+    const confirmed=window.confirm(`Retirer ${name} de l'effectif actif ? Son historique et ses anciens brûlages seront conservés.`);
+    if(!confirmed)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {error:archiveError}=await supabase.from("players").update({active:false}).eq("id",id);
+      if(archiveError)throw archiveError;
+      setNotice(`${name} a été retiré de l'effectif. Son historique est conservé.`);
+      if(chosenPlayer===id)setChosenPlayer("");
+      await load();
+    }catch(error){setError(error.message||"Impossible de retirer ce joueur de l'effectif.");}
+    finally{setBusy(false);}
+  }
+  async function savePlayerCategories(player){
+    const id=playerId(player);
+    const selected=playerCategoryDrafts[id]??playerCategoryIds(player);
+    if(!selected.length){setError("Choisis au moins un groupe autorisé pour ce joueur.");return;}
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {error:deleteError}=await supabase.from("player_categories").delete().eq("player_id",id);
+      if(deleteError)throw deleteError;
+      const rows=selected.map(category_id=>({player_id:id,category_id}));
+      const {error:insertError}=await supabase.from("player_categories").insert(rows);
+      if(insertError)throw insertError;
+      setNotice(`Groupes autorisés mis à jour pour ${playerName(player)}.`);
+      setPlayerCategoryDrafts(current=>{const next={...current};delete next[id];return next;});
+      await load();
+    }catch(e){setError(e.message||"Impossible d'enregistrer les groupes autorisés.");}
+    finally{setBusy(false);}
+  }
+
   async function addCategory(e){
     e.preventDefault();if(!newCategory.trim())return;
     setBusy(true);const {error:e2}=await supabase.from("categories").insert({name:newCategory.trim(),match_day:""});
@@ -533,8 +595,19 @@ function App() {
                 <form className="inline-form" onSubmit={addPlayer}><input value={newPlayer} onChange={e=>setNewPlayer(e.target.value)} placeholder="Prénom du joueur"/><button className="primary" disabled={busy}><Plus size={16}/> Ajouter</button></form>
               </section>
               <section className="panel">
-                <h3>Effectif du club ({players.length})</h3>
-                <div className="attendance-list">{players.map((p,i)=><div className="person" key={playerId(p)||i}><b>{playerName(p)}</b></div>)}</div>
+                <h3>Effectif du club ({players.filter(p=>p.active!==false).length})</h3>
+                <div className="attendance-list">{players.filter(p=>p.active!==false).map((p,i)=>{
+                  const id=playerId(p);
+                  const selected=playerCategoryDrafts[id]??playerCategoryIds(p);
+                  return <div className="person" key={id||i} style={{display:"block"}}>
+                    <div className="person" style={{padding:0,border:0}}><b>{playerName(p)}</b><button type="button" className="absent" disabled={busy} onClick={()=>archivePlayer(p)}>Retirer de l'effectif</button></div>
+                    <div className="choice-row" style={{justifyContent:"flex-start",flexWrap:"wrap",marginTop:10}}>
+                      {categories.map(c=><label key={c.id} style={{display:"inline-flex",alignItems:"center",gap:6}}><input type="checkbox" checked={selected.includes(c.id)} onChange={e=>setPlayerCategoryDrafts(current=>({...current,[id]:e.target.checked?[...selected,c.id]:selected.filter(x=>x!==c.id)}))}/>{c.name}</label>)}
+                    </div>
+                    <button type="button" className="primary" disabled={busy||!playerCategoryDrafts[id]} onClick={()=>savePlayerCategories(p)}>Enregistrer les catégories</button>
+                  </div>;
+                })}</div>
+                <p className="hint">Coche tous les groupes dans lesquels le joueur est autorisé à jouer. Un joueur peut appartenir à plusieurs groupes. Ses anciennes présences, compositions et données de brûlage sont conservées.</p>
               </section>
             </>}
             {adminSection==="matches"&&<>
