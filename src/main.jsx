@@ -36,6 +36,9 @@ function App() {
   const [newPlayer,setNewPlayer] = React.useState("");
   const [newCategory,setNewCategory] = React.useState("");
   const [newTeam,setNewTeam] = React.useState("");
+  const [newTeamCategory,setNewTeamCategory] = React.useState("");
+  const [newTeamRank,setNewTeamRank] = React.useState("1");
+  const [teamEdits,setTeamEdits] = React.useState({});
   const [newMatch,setNewMatch] = React.useState({team_id:"",opponent:"",match_date:"",match_time:"",is_home:true});
 
   React.useEffect(()=>{
@@ -230,10 +233,48 @@ function App() {
     setBusy(false);
   }
   async function addTeam(e){
-    e.preventDefault();if(!newTeam.trim()||!newMatch.category_id)return;
-    setBusy(true);const {error:e2}=await supabase.from("teams").insert({name:newTeam.trim(),category_id:newMatch.category_id});
-    if(e2)setError(e2.message);else{setNewTeam("");setNotice("Équipe ajoutée.");await load();}
-    setBusy(false);
+    e.preventDefault();
+    if(!newTeam.trim() || !newTeamCategory || !newTeamRank)return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {error:e2}=await supabase.from("teams").insert({
+        name:newTeam.trim(),
+        category_id:newTeamCategory,
+        division_rank:Number(newTeamRank),
+        active:true
+      });
+      if(e2)throw e2;
+      setNewTeam("");setNewTeamCategory("");setNewTeamRank("1");
+      setNotice("Équipe ajoutée.");await load();
+    }catch(e2){setError(e2.message||"Impossible d'ajouter l'équipe.");}
+    finally{setBusy(false);}
+  }
+
+  async function saveTeam(team){
+    const edit=teamEdits[team.id]||{name:team.name,division_rank:String(team.division_rank||1)};
+    if(!edit.name?.trim() || !Number(edit.division_rank) || Number(edit.division_rank)<1){setError("Indique un nom et un rang de division valide.");return;}
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {error:e2}=await supabase.from("teams").update({name:edit.name.trim(),division_rank:Number(edit.division_rank)}).eq("id",team.id);
+      if(e2)throw e2;
+      setNotice("Équipe modifiée. Les anciennes rencontres conservent leur division.");
+      setTeamEdits(current=>{const copy={...current};delete copy[team.id];return copy;});
+      await load();
+    }catch(e2){setError(e2.message||"Impossible de modifier l'équipe.");}
+    finally{setBusy(false);}
+  }
+
+  async function setTeamActive(team,active){
+    const action=active?"réactiver":"archiver";
+    if(!window.confirm(`Veux-tu vraiment ${action} l'équipe ${team.name} ? Son historique sera conservé.`))return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {error:e2}=await supabase.from("teams").update({active}).eq("id",team.id);
+      if(e2)throw e2;
+      setNotice(active?"Équipe réactivée.":"Équipe archivée. Son historique est conservé.");
+      await load();
+    }catch(e2){setError(e2.message||"Impossible de modifier le statut de l'équipe.");}
+    finally{setBusy(false);}
   }
   
   async function addMatch(e) {
@@ -389,7 +430,7 @@ function App() {
               <section className="panel">
                 <h3><CalendarDays size={18}/> Ajouter un match</h3>
                 <form onSubmit={addMatch}><div className="form-grid">
-                  <label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name} ({categories.find(c=>c.id===t.category_id)?.name||"Catégorie non renseignée"})</option>)}</select></label>
+                  <label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.filter(t=>t.active!==false).map(t=><option key={t.id} value={t.id}>{t.name} ({categories.find(c=>c.id===t.category_id)?.name||"Catégorie"})</option>)}</select></label>
                   <label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label>
                   <label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label>
                   <label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label>
@@ -409,10 +450,38 @@ function App() {
                 <div className="attendance-list">{players.map((p,i)=>{const s=statusOf(playerId(p));return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className={s==="present"?"pill green":s==="absent"?"pill red":"pill"}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div>
               </>}
             </section>}
-            {adminSection==="teams"&&<section className="panel">
-              <h3><ShieldCheck size={18}/> Équipes du club</h3>
-              {teams.length===0 ? <p className="muted">Aucune équipe enregistrée.</p> : <div className="attendance-list">{teams.map(t=><div className="person" key={t.id}><b>{t.name}</b><span className="muted">{categories.find(c=>c.id===t.category_id)?.name||"Catégorie non renseignée"}</span></div>)}</div>}
-            </section>}
+            {adminSection==="teams"&&<>
+              <section className="panel">
+                <h3><Plus size={18}/> Ajouter une équipe</h3>
+                <form onSubmit={addTeam}>
+                  <div className="form-grid">
+                    <label>Nom de l'équipe<input required value={newTeam} onChange={e=>setNewTeam(e.target.value)} placeholder="Ex. D4 (1)"/></label>
+                    <label>Groupe<select required value={newTeamCategory} onChange={e=>setNewTeamCategory(e.target.value)}><option value="">Choisir un groupe…</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+                    <label>Rang de division<input required type="number" min="1" step="1" value={newTeamRank} onChange={e=>setNewTeamRank(e.target.value)}/></label>
+                  </div>
+                  <p className="hint">Le rang 1 correspond à la division la plus haute, puis 2, 3, etc.</p>
+                  <button className="primary" disabled={busy}><Plus size={16}/> Ajouter l'équipe</button>
+                </form>
+              </section>
+              <section className="panel">
+                <h3><ShieldCheck size={18}/> Équipes du club</h3>
+                <p className="hint">Tu peux modifier le nom ou le rang après une montée ou une descente. Les anciennes rencontres conservent leur division d'origine. Archiver une équipe ne supprime pas son historique.</p>
+                {teams.length===0 ? <p className="muted">Aucune équipe enregistrée.</p> : <div className="attendance-list">{teams.map(t=>{
+                  const edit=teamEdits[t.id]||{name:t.name,division_rank:String(t.division_rank||1)};
+                  return <div className="person" key={t.id} style={{display:"block"}}>
+                    <div className="muted">{categories.find(c=>c.id===t.category_id)?.name||"Catégorie non renseignée"} · {t.active===false?"Archivée":"Active"}</div>
+                    <div className="form-grid">
+                      <label>Nom<input value={edit.name} disabled={t.active===false} onChange={e=>setTeamEdits(current=>({...current,[t.id]:{...edit,name:e.target.value}}))}/></label>
+                      <label>Rang de division<input type="number" min="1" step="1" value={edit.division_rank} disabled={t.active===false} onChange={e=>setTeamEdits(current=>({...current,[t.id]:{...edit,division_rank:e.target.value}}))}/></label>
+                    </div>
+                    <div className="choice-row">
+                      {t.active!==false&&<button className="primary" disabled={busy} onClick={()=>saveTeam(t)}>Enregistrer</button>}
+                      {t.active!==false?<button className="absent" disabled={busy} onClick={()=>setTeamActive(t,false)}>Archiver</button>:<button className="present" disabled={busy} onClick={()=>setTeamActive(t,true)}>Réactiver</button>}
+                    </div>
+                  </div>;
+                })}</div>}
+              </section>
+            </>}
             {adminSection==="compositions"&&<>
               <section className="panel">
                 <h3><Users size={18}/> Préparer une composition</h3>
