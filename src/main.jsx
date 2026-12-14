@@ -389,7 +389,7 @@ function App() {
               <section className="panel">
                 <h3><CalendarDays size={18}/> Ajouter un match</h3>
                 <form onSubmit={addMatch}><div className="form-grid">
-                  <label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+                  <label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name} ({categories.find(c=>c.id===t.category_id)?.name||"Catégorie non renseignée"})</option>)}</select></label>
                   <label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label>
                   <label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label>
                   <label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label>
