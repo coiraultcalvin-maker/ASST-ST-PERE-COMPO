@@ -116,10 +116,20 @@ function App() {
     setBusy(false);
   }
   async function addMatch(e){
-    e.preventDefault();setBusy(true);
+    e.preventDefault();
+    const selectedTeam = teams.find(t => t.id === newMatch.team_id);
+    if (!selectedTeam) { setError("Choisis une équipe valide."); return; }
+    if (!selectedTeam.category_id) { setError("Cette équipe n'est associée à aucune catégorie. Corrige d'abord son affectation."); return; }
+    setBusy(true);setError("");setNotice("");
+    // category_id est obligatoire dans public.matches : il doit être repris de l'équipe choisie.
     const {error:e2}=await supabase.from("matches").insert({
-      team_id:newMatch.team_id,opponent:newMatch.opponent,match_date:newMatch.match_date,
-      match_time:newMatch.match_time||null,is_home:newMatch.is_home,status:"scheduled"
+      team_id:newMatch.team_id,
+      category_id:selectedTeam.category_id,
+      opponent:newMatch.opponent.trim(),
+      match_date:newMatch.match_date,
+      match_time:newMatch.match_time||null,
+      is_home:newMatch.is_home,
+      status:"scheduled"
     });
     if(e2)setError(e2.message);else{setNewMatch({team_id:"",opponent:"",match_date:"",match_time:"",is_home:true});setNotice("Match ajouté.");await load();}
     setBusy(false);
