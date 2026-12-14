@@ -44,6 +44,8 @@ function App() {
   const [newTeamRank,setNewTeamRank] = React.useState("1");
   const [teamEdits,setTeamEdits] = React.useState({});
   const [playerCategoryDrafts,setPlayerCategoryDrafts] = React.useState({});
+  const [editingPlayerId,setEditingPlayerId] = React.useState(null);
+  const [playerNameDraft,setPlayerNameDraft] = React.useState("");
   const [newMatch,setNewMatch] = React.useState({team_id:"",opponent:"",match_date:"",match_time:"",is_home:true});
 
   React.useEffect(()=>{
@@ -290,6 +292,21 @@ function App() {
     setBusy(true);const {error:e2}=await supabase.from("players").insert({name:newPlayer.trim(),active:true});
     if(e2)setError(e2.message);else{setNewPlayer("");setNotice("Joueur ajouté.");await load();}
     setBusy(false);
+  }
+
+  async function savePlayerName(player){
+    const id=playerId(player);
+    const name=playerNameDraft.trim();
+    if(!name){setError("Le nom du joueur ne peut pas être vide.");return;}
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {error:updateError}=await supabase.from("players").update({name}).eq("id",id);
+      if(updateError)throw updateError;
+      setEditingPlayerId(null);setPlayerNameDraft("");
+      setNotice(`Nom du joueur mis à jour : ${name}.`);
+      await load();
+    }catch(e){setError(e.message||"Impossible de modifier le nom du joueur.");}
+    finally{setBusy(false);}
   }
 
   async function archivePlayer(player){
@@ -600,7 +617,16 @@ function App() {
                   const id=playerId(p);
                   const selected=playerCategoryDrafts[id]??playerCategoryIds(p);
                   return <div className="person" key={id||i} style={{display:"block"}}>
-                    <div className="person" style={{padding:0,border:0}}><b>{playerName(p)}</b><button type="button" className="absent" disabled={busy} onClick={()=>archivePlayer(p)}>Retirer de l'effectif</button></div>
+                    <div className="person" style={{padding:0,border:0,flexWrap:"wrap"}}>
+                      {editingPlayerId===id ? <input aria-label="Nom du joueur" value={playerNameDraft} onChange={e=>setPlayerNameDraft(e.target.value)} /> : <b>{playerName(p)}</b>}
+                      <span style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+                        {editingPlayerId===id ? <>
+                          <button type="button" className="primary" disabled={busy||!playerNameDraft.trim()} onClick={()=>savePlayerName(p)}>Enregistrer le nom</button>
+                          <button type="button" className="ghost" disabled={busy} onClick={()=>{setEditingPlayerId(null);setPlayerNameDraft("");}}>Annuler</button>
+                        </> : <button type="button" className="ghost" disabled={busy} onClick={()=>{setEditingPlayerId(id);setPlayerNameDraft(playerName(p));}}>Modifier</button>}
+                        <button type="button" className="absent" disabled={busy} onClick={()=>archivePlayer(p)}>Retirer de l'effectif</button>
+                      </span>
+                    </div>
                     <div className="choice-row" style={{justifyContent:"flex-start",flexWrap:"wrap",marginTop:10}}>
                       {categories.map(c=><label key={c.id} style={{display:"inline-flex",alignItems:"center",gap:6}}><input type="checkbox" checked={selected.includes(c.id)} onChange={e=>setPlayerCategoryDrafts(current=>({...current,[id]:e.target.checked?[...selected,c.id]:selected.filter(x=>x!==c.id)}))}/>{c.name}</label>)}
                     </div>
