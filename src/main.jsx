@@ -100,6 +100,8 @@ function App() {
   const playerId = p => p.player_id || p.id;
   const playerName = p => p.player_name || p.name || "Joueur";
   const categoryId = p => p.category_id || p.categoryid;
+  const todayLocal = (()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;})();
+  const upcomingMatches = matches.filter(m=>m.match_date>=todayLocal).sort((a,b)=>a.match_date.localeCompare(b.match_date));
   const selectedMatch = matches.find(m=>m.id===chosenMatch);
   const selectedPlayerRow = players.find(p=>playerId(p)===chosenPlayer);
   const playerChoices = players.filter(p=>!selectedMatch?.category_id || !categoryId(p) || categoryId(p)===selectedMatch.category_id);
@@ -427,7 +429,7 @@ function App() {
       {loading?<section className="panel">Chargement des données du club…</section>:null}
       {tab==="public"&&<section className="panel narrow">
         <div className="eyebrow">Déclaration de match</div><h2>Présence ou absence</h2><p className="muted">Choisis le match, ton nom, puis indique ta disponibilité. Aucun compte joueur n'est nécessaire.</p>
-        <label>Match<select value={chosenMatch} onChange={e=>{setChosenMatch(e.target.value);setStatus("");}}><option value="">Choisir un match…</option>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
+        <label>Match<select value={chosenMatch} onChange={e=>{setChosenMatch(e.target.value);setStatus("");}}><option value="">Choisir un match…</option>{upcomingMatches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
         <label>Ton nom<select value={chosenPlayer} onChange={e=>setChosenPlayer(e.target.value)}><option value="">Choisir ton nom…</option>{playerChoices.map((p,i)=><option key={playerId(p)||i} value={playerId(p)}>{playerName(p)}</option>)}</select></label>
         {selectedMatch&&<div className="match-info"><b>{selectedMatch.opponent}</b><span>{selectedMatch.is_home===false?"À l'extérieur":"À domicile"} {selectedMatch.match_time?`· ${selectedMatch.match_time}`:""}</span></div>}
         <div className="choice-row"><button disabled={busy||!chosenMatch||!chosenPlayer} className="present" onClick={()=>submitAttendance("present")}><CheckCircle2/> Présent</button><button disabled={busy||!chosenMatch||!chosenPlayer} className="absent" onClick={()=>submitAttendance("absent")}><XCircle/> Absent</button></div>
@@ -436,7 +438,7 @@ function App() {
       {tab==="public"&&publishedCompositions.length>0&&<section className="panel">
         <h3><Users size={18}/> Compositions publiées</h3>
         <p className="muted">Les compositions confirmées par le responsable du club.</p>
-        <div className="attendance-list">{publishedCompositions.map(c=>{
+        <div className="attendance-list">{publishedCompositions.filter(c=>matches.some(m=>m.id===c.match_id && m.match_date>=todayLocal)).map(c=>{
           const m=matches.find(x=>x.id===c.match_id);
           const team=teams.find(x=>x.id===c.team_id);
           const category=categories.find(x=>x.id===(m?.category_id||team?.category_id));
@@ -547,15 +549,15 @@ function App() {
               </section>
               <section className="panel">
                 <h3><CalendarDays size={18}/> Rencontres programmées</h3>
-                {matches.length===0 ? <p className="muted">Aucune rencontre programmée.</p> : <div className="attendance-list">
-                  {matches.map(m=><div className="person" key={m.id}><div><b>{teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</b><p className="muted">{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")}{m.match_time?" · "+m.match_time:""}</p></div><button className="absent" disabled={busy} onClick={()=>deleteMatch(m.id)}><Trash2 size={16}/> Supprimer</button></div>)}
+                {upcomingMatches.length===0 ? <p className="muted">Aucune rencontre à venir.</p> : <div className="attendance-list">
+                  {upcomingMatches.map(m=><div className="person" key={m.id}><div><b>{teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</b><p className="muted">{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")}{m.match_time?" · "+m.match_time:""}</p></div><button className="absent" disabled={busy} onClick={()=>deleteMatch(m.id)}><Trash2 size={16}/> Supprimer</button></div>)}
                 </div>}
               </section>
             </>}
             {adminSection==="attendance"&&<section className="panel">
               <h3><ClipboardList size={18}/> Réponses des joueurs</h3>
-              {matches.length===0 ? <p className="muted">Aucun match programmé.</p> : <>
-                <label>Match<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {m.opponent}</option>)}</select></label>
+              {upcomingMatches.length===0 ? <p className="muted">Aucun match à venir.</p> : <>
+                <label>Match<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{upcomingMatches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {m.opponent}</option>)}</select></label>
                 <div className="attendance-list">{players.map((p,i)=>{const s=statusOf(playerId(p));return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className={s==="present"?"pill green":s==="absent"?"pill red":"pill"}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div>
               </>}
             </section>}
@@ -634,8 +636,8 @@ function App() {
             {adminSection==="compositions"&&<>
               <section className="panel">
                 <h3><Users size={18}/> Préparer une composition</h3>
-                {matches.length===0 ? <p className="muted">Aucune rencontre programmée. Ajoute d'abord un match dans la rubrique Rencontres.</p> : <>
-                  <label>Rencontre<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
+                {upcomingMatches.length===0 ? <p className="muted">Aucune rencontre à venir. Ajoute d'abord un match dans la rubrique Rencontres.</p> : <>
+                  <label>Rencontre<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{upcomingMatches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
                   {selectedMatch&&<div className="match-info"><b>{teams.find(t=>t.id===selectedMatch.team_id)?.name||"Équipe"} contre {selectedMatch.opponent}</b><span>{categories.find(c=>c.id===selectedMatch.category_id)?.name||"Catégorie"}</span></div>}
                   {burnChecking&&<p className="hint">Vérification des règles de brûlage…</p>}
                   {burnWarnings.length>0&&<div className="alert error"><AlertCircle size={18}/><div><b>Attention : alerte de brûlage</b>{burnWarnings.map(w=><p key={w.playerId}>{w.name} : {w.higherMatches} matchs joués dans une division supérieure pendant cette phase. {w.message}</p>)}<p className="hint">Cette alerte est informative : elle ne bloque pas la sélection du joueur.</p></div></div>}
