@@ -168,6 +168,38 @@ function App() {
     }
   }
 
+  async function deleteMatch(matchId) {
+    const confirmed = window.confirm(
+      "Veux-tu vraiment supprimer cette rencontre ? Les réponses et compositions associées seront également supprimées."
+    );
+
+    if (!confirmed) return;
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      const { error: deleteError } = await supabase
+        .from("matches")
+        .delete()
+        .eq("id", matchId);
+
+      if (deleteError) throw deleteError;
+
+      setNotice("Rencontre supprimée.");
+      if (chosenMatch === matchId) {
+        setChosenMatch("");
+        setStatus("");
+      }
+      await load();
+    } catch (error) {
+      setError(error.message || "Erreur lors de la suppression.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
 
   if(!supabase)return <main className="shell"><section className="panel"><h1>ASTT ST PERE COMPO</h1><p className="error">{error}</p><p>Le site attend sa configuration Supabase.</p></section></main>;
   return <div className="app">
@@ -190,6 +222,41 @@ function App() {
         <section className="panel"><h3><ClipboardList size={18}/> Réponses des joueurs</h3><label>Match<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {m.opponent}</option>)}</select></label><div className="attendance-list">{players.map((p,i)=>{const s=statusOf(playerId(p));return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className={s==="present"?"pill green":s==="absent"?"pill red":"pill"}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div></section>
         <section className="panel"><h3><Users size={18}/> Ajouter un joueur</h3><form className="inline-form" onSubmit={addPlayer}><input value={newPlayer} onChange={e=>setNewPlayer(e.target.value)} placeholder="Prénom du joueur"/><button className="primary" disabled={busy}><Plus size={16}/> Ajouter</button></form></section>
         <section className="panel"><h3><CalendarDays size={18}/> Ajouter un match</h3><form onSubmit={addMatch}><div className="form-grid"><label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label><label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label><label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label></div><button className="primary" disabled={busy}>Créer le match</button></form></section>
+     
+<section className="panel">
+  <h3><CalendarDays size={18}/> Rencontres programmées</h3>
+
+  {matches.length === 0 ? (
+    <p className="muted">Aucune rencontre programmée.</p>
+  ) : (
+    <div className="attendance-list">
+      {matches.map(m => (
+        <div className="person" key={m.id}>
+          <div>
+            <b>
+              {teams.find(t => t.id === m.team_id)?.name || "Équipe"}
+              {" contre "}
+              {m.opponent}
+            </b>
+            <p className="muted">
+              {new Date(m.match_date + "T12:00:00").toLocaleDateString("fr-FR")}
+              {m.match_time ? " · " + m.match_time : ""}
+            </p>
+          </div>
+
+          <button
+            className="absent"
+            disabled={busy}
+            onClick={() => deleteMatch(m.id)}
+          >
+            <Trash2 size={16}/> Supprimer
+          </button>
+        </div>
+      ))}
+    </div>
+  )}
+</section>
+
       </>}
       <footer>ASTT ST PERE COMPO · Application du club</footer>
     </main>
