@@ -1,0 +1,154 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { createClient } from "@supabase/supabase-js";
+import { Users, CalendarDays, ShieldCheck, LogOut, RefreshCw, CheckCircle2, XCircle, AlertCircle, Plus, Trash2, ClipboardList } from "lucide-react";
+import "./style.css";
+
+const url = import.meta.env.VITE_SUPABASE_URL;
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const supabase = url && key ? createClient(url, key) : null;
+
+function App() {
+  const [session,setSession] = React.useState(null);
+  const [tab,setTab] = React.useState("public");
+  const [loading,setLoading] = React.useState(true);
+  const [busy,setBusy] = React.useState(false);
+  const [error,setError] = React.useState("");
+  const [notice,setNotice] = React.useState("");
+  const [players,setPlayers] = React.useState([]);
+  const [categories,setCategories] = React.useState([]);
+  const [teams,setTeams] = React.useState([]);
+  const [matches,setMatches] = React.useState([]);
+  const [attendance,setAttendance] = React.useState([]);
+  const [chosenMatch,setChosenMatch] = React.useState("");
+  const [chosenPlayer,setChosenPlayer] = React.useState("");
+  const [status,setStatus] = React.useState("");
+  const [email,setEmail] = React.useState("");
+  const [password,setPassword] = React.useState("");
+  const [newPlayer,setNewPlayer] = React.useState("");
+  const [newCategory,setNewCategory] = React.useState("");
+  const [newTeam,setNewTeam] = React.useState("");
+  const [newMatch,setNewMatch] = React.useState({team_id:"",opponent:"",match_date:"",match_time:"",is_home:true});
+
+  React.useEffect(()=>{
+    if(!supabase){setLoading(false);setError("Configuration Supabase manquante. Ajoutez les variables VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.");return;}
+    supabase.auth.getSession().then(({data})=>setSession(data.session));
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,s)=>setSession(s));
+    return ()=>subscription.unsubscribe();
+  },[]);
+
+  const load = React.useCallback(async()=>{
+    if(!supabase)return;
+    setLoading(true);setError("");
+    try {
+      const [roster,cat,team,match] = await Promise.all([
+        supabase.rpc("get_public_roster"),
+        supabase.from("categories").select("*").order("name"),
+        supabase.from("teams").select("*").order("name"),
+        supabase.from("matches").select("*").order("match_date")
+      ]);
+      if(roster.error) throw roster.error;
+      if(cat.error) throw cat.error;
+      if(team.error) throw team.error;
+      if(match.error) throw match.error;
+      const rosterRows=roster.data||[];
+      setPlayers(rosterRows);
+      setCategories(cat.data||[]);
+      setTeams(team.data||[]);
+      setMatches(match.data||[]);
+      if(!chosenMatch && match.data?.length) setChosenMatch(match.data[0].id);
+      if(!chosenPlayer && rosterRows.length) setChosenPlayer(rosterRows[0].player_id || rosterRows[0].id);
+      if(session){
+        const a=await supabase.from("attendance").select("*");
+        if(!a.error)setAttendance(a.data||[]);
+      }
+    } catch(e){setError(e.message||"Impossible de charger les données.");}
+    finally{setLoading(false);}
+  },[session,chosenMatch,chosenPlayer]);
+
+  React.useEffect(()=>{load();},[load]);
+
+  const playerId = p => p.player_id || p.id;
+  const playerName = p => p.player_name || p.name || "Joueur";
+  const categoryId = p => p.category_id || p.categoryid;
+  const selectedMatch = matches.find(m=>m.id===chosenMatch);
+  const selectedPlayerRow = players.find(p=>playerId(p)===chosenPlayer);
+  const playerChoices = players.filter(p=>!selectedMatch?.category_id || !categoryId(p) || categoryId(p)===selectedMatch.category_id);
+  const attendanceForMatch = attendance.filter(a=>a.match_id===chosenMatch);
+  const statusOf = id => attendanceForMatch.find(a=>a.player_id===id)?.status;
+
+  async function submitAttendance(value){
+    if(!chosenMatch || !chosenPlayer){setError("Choisis d'abord un match et ton nom.");return;}
+    setBusy(true);setError("");setNotice("");
+    try{
+      const {data,error:e}=await supabase.rpc("submit_attendance",{p_player_id:chosenPlayer,p_match_id:chosenMatch,p_status:value});
+      if(e)throw e;
+      if(data?.success===false)throw new Error(data.message||"Réponse non enregistrée.");
+      setStatus(value);setNotice("Ta réponse a bien été enregistrée.");
+    }catch(e){setError(e.message||"Erreur lors de l'enregistrement.");}
+    finally{setBusy(false);}
+  }
+
+  async function signIn(e){
+    e.preventDefault();setBusy(true);setError("");
+    const {error:e2}=await supabase.auth.signInWithPassword({email,password});
+    if(e2)setError(e2.message);else{setPassword("");setNotice("Connexion administrateur réussie.");}
+    setBusy(false);
+  }
+  async function signOut(){await supabase.auth.signOut();setTab("public");setAttendance([]);}
+
+  async function addPlayer(e){
+    e.preventDefault();if(!newPlayer.trim())return;
+    setBusy(true);const {error:e2}=await supabase.from("players").insert({name:newPlayer.trim(),active:true});
+    if(e2)setError(e2.message);else{setNewPlayer("");setNotice("Joueur ajouté.");await load();}
+    setBusy(false);
+  }
+  async function addCategory(e){
+    e.preventDefault();if(!newCategory.trim())return;
+    setBusy(true);const {error:e2}=await supabase.from("categories").insert({name:newCategory.trim(),match_day:""});
+    if(e2)setError(e2.message);else{setNewCategory("");setNotice("Catégorie ajoutée.");await load();}
+    setBusy(false);
+  }
+  async function addTeam(e){
+    e.preventDefault();if(!newTeam.trim()||!newMatch.category_id)return;
+    setBusy(true);const {error:e2}=await supabase.from("teams").insert({name:newTeam.trim(),category_id:newMatch.category_id});
+    if(e2)setError(e2.message);else{setNewTeam("");setNotice("Équipe ajoutée.");await load();}
+    setBusy(false);
+  }
+  async function addMatch(e){
+    e.preventDefault();setBusy(true);
+    const {error:e2}=await supabase.from("matches").insert({
+      team_id:newMatch.team_id,opponent:newMatch.opponent,match_date:newMatch.match_date,
+      match_time:newMatch.match_time||null,is_home:newMatch.is_home,status:"scheduled"
+    });
+    if(e2)setError(e2.message);else{setNewMatch({team_id:"",opponent:"",match_date:"",match_time:"",is_home:true});setNotice("Match ajouté.");await load();}
+    setBusy(false);
+  }
+
+  if(!supabase)return <main className="shell"><section className="panel"><h1>ASTT ST PERE COMPO</h1><p className="error">{error}</p><p>Le site attend sa configuration Supabase.</p></section></main>;
+  return <div className="app">
+    <header><div className="brand"><div className="logo">TT</div><div><h1>ASTT ST PERE COMPO</h1><p>Gestion des présences et compositions</p></div></div><div className="header-actions"><button className="ghost" onClick={load}><RefreshCw size={16}/> Actualiser</button>{session?<button className="ghost" onClick={signOut}><LogOut size={16}/> Déconnexion</button>:null}</div></header>
+    <nav><button className={tab==="public"?"active":""} onClick={()=>setTab("public")}><Users size={16}/> Espace joueurs</button><button className={tab==="admin"?"active":""} onClick={()=>setTab("admin")}><ShieldCheck size={16}/> Responsable</button></nav>
+    <main className="shell">
+      {error&&<div className="alert error"><AlertCircle size={18}/>{error}</div>}
+      {notice&&<div className="alert success"><CheckCircle2 size={18}/>{notice}</div>}
+      {loading?<section className="panel">Chargement des données du club…</section>:null}
+      {tab==="public"&&<section className="panel narrow">
+        <div className="eyebrow">Déclaration de match</div><h2>Présence ou absence</h2><p className="muted">Choisis le match, ton nom, puis indique ta disponibilité. Aucun compte joueur n'est nécessaire.</p>
+        <label>Match<select value={chosenMatch} onChange={e=>{setChosenMatch(e.target.value);setStatus("");}}><option value="">Choisir un match…</option>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
+        <label>Ton nom<select value={chosenPlayer} onChange={e=>setChosenPlayer(e.target.value)}><option value="">Choisir ton nom…</option>{playerChoices.map((p,i)=><option key={playerId(p)||i} value={playerId(p)}>{playerName(p)}</option>)}</select></label>
+        {selectedMatch&&<div className="match-info"><b>{selectedMatch.opponent}</b><span>{selectedMatch.is_home===false?"À l'extérieur":"À domicile"} {selectedMatch.match_time?`· ${selectedMatch.match_time}`:""}</span></div>}
+        <div className="choice-row"><button disabled={busy||!chosenMatch||!chosenPlayer} className="present" onClick={()=>submitAttendance("present")}><CheckCircle2/> Présent</button><button disabled={busy||!chosenMatch||!chosenPlayer} className="absent" onClick={()=>submitAttendance("absent")}><XCircle/> Absent</button></div>
+        <p className="hint">Tu peux modifier ta réponse en revenant sur cette page.</p>
+      </section>}
+      {tab==="admin"&&!session&&<section className="panel narrow"><div className="eyebrow">Accès sécurisé</div><h2>Espace responsable</h2><p className="muted">Connecte-toi avec ton compte administrateur Supabase.</p><form onSubmit={signIn}><label>Adresse e-mail<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="adresse@email.fr"/></label><label>Mot de passe<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button className="primary full" disabled={busy}>Se connecter</button></form></section>}
+      {tab==="admin"&&session&&<><section className="panel"><div className="section-title"><div><div className="eyebrow">Administration</div><h2>Tableau de bord</h2></div><span className="connected">Connecté : {session.user.email}</span></div><div className="stats"><div><b>{players.length}</b><span>joueurs visibles</span></div><div><b>{teams.length}</b><span>équipes</span></div><div><b>{matches.length}</b><span>matchs</span></div></div></section>
+        <section className="panel"><h3><ClipboardList size={18}/> Réponses des joueurs</h3><label>Match<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {m.opponent}</option>)}</select></label><div className="attendance-list">{players.map((p,i)=>{const s=statusOf(playerId(p));return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className={s==="present"?"pill green":s==="absent"?"pill red":"pill"}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div></section>
+        <section className="panel"><h3><Users size={18}/> Ajouter un joueur</h3><form className="inline-form" onSubmit={addPlayer}><input value={newPlayer} onChange={e=>setNewPlayer(e.target.value)} placeholder="Prénom du joueur"/><button className="primary" disabled={busy}><Plus size={16}/> Ajouter</button></form></section>
+        <section className="panel"><h3><CalendarDays size={18}/> Ajouter un match</h3><form onSubmit={addMatch}><div className="form-grid"><label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label><label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label><label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label></div><button className="primary" disabled={busy}>Créer le match</button></form></section>
+      </>}
+      <footer>ASTT ST PERE COMPO · Application du club</footer>
+    </main>
+  </div>;
+}
+createRoot(document.getElementById("root")).render(<App/>);
