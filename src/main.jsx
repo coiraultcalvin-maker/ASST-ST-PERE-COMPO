@@ -381,7 +381,19 @@ function App() {
       {tab==="public"&&publishedCompositions.length>0&&<section className="panel">
         <h3><Users size={18}/> Compositions publiées</h3>
         <p className="muted">Les compositions confirmées par le responsable du club.</p>
-        <div className="attendance-list">{publishedCompositions.map(c=>{const m=matches.find(x=>x.id===c.match_id);const team=teams.find(x=>x.id===c.team_id);const ids=(c.composition_players||[]).sort((a,b)=>a.position-b.position);return <div className="person" key={c.id}><div><b>{team?.name||"Équipe"}{m?` contre ${m.opponent}`:""}</b><p className="muted">{m?new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR"):""} · Version {c.version}</p>{ids.map((entry,i)=><div key={entry.player_id}>{i+1}. {players.find(p=>playerId(p)===entry.player_id)?playerName(players.find(p=>playerId(p)===entry.player_id)):"Joueur"}</div>)}{c.notes&&<p className="hint">{c.notes}</p>}</div></div>})}</div>
+        <div className="attendance-list">{publishedCompositions.map(c=>{
+          const m=matches.find(x=>x.id===c.match_id);
+          const team=teams.find(x=>x.id===c.team_id);
+          const category=categories.find(x=>x.id===(m?.category_id||team?.category_id));
+          const division=m?.division_name||team?.name||"Équipe";
+          const ids=(c.composition_players||[]).sort((a,b)=>a.position-b.position);
+          return <div className="person" key={c.id}><div>
+            <b>{division} · {category?.name||"Catégorie"}{m?` contre ${m.opponent}`:""}</b>
+            <p className="muted">{m?new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR"):""} · Version {c.version}</p>
+            {ids.map((entry,i)=><div key={entry.player_id}>{i+1}. {players.find(p=>playerId(p)===entry.player_id)?playerName(players.find(p=>playerId(p)===entry.player_id)):"Joueur"}</div>)}
+            {c.notes&&<p className="hint">{c.notes}</p>}
+          </div></div>;
+        })}</div>
       </section>}
       {tab==="admin"&&!session&&<section className="panel narrow"><div className="eyebrow">Accès sécurisé</div><h2>Espace responsable</h2><p className="muted">Connecte-toi avec ton compte administrateur Supabase.</p><form onSubmit={signIn}><label>Adresse e-mail<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="adresse@email.fr"/></label><label>Mot de passe<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button className="primary full" disabled={busy}>Se connecter</button></form></section>}
       {tab==="admin"&&session&&<>
