@@ -21,6 +21,11 @@ function App() {
   const [teams,setTeams] = React.useState([]);
   const [matches,setMatches] = React.useState([]);
   const [attendance,setAttendance] = React.useState([]);
+  const [compositionPlayerIds,setCompositionPlayerIds] = React.useState([]);
+  const [compositionNotes,setCompositionNotes] = React.useState("");
+  const [currentComposition,setCurrentComposition] = React.useState(null);
+  const [compositionLoading,setCompositionLoading] = React.useState(false);
+  const [publishedCompositions,setPublishedCompositions] = React.useState([]);
   const [chosenMatch,setChosenMatch] = React.useState("");
   const [chosenPlayer,setChosenPlayer] = React.useState("");
   const [status,setStatus] = React.useState("");
@@ -42,16 +47,19 @@ function App() {
     if(!supabase)return;
     setLoading(true);setError("");
     try {
-      const [roster,cat,team,match] = await Promise.all([
+      const [roster,cat,team,match,published] = await Promise.all([
         supabase.rpc("get_public_roster"),
         supabase.from("categories").select("*").order("name"),
         supabase.from("teams").select("*").order("name"),
-        supabase.from("matches").select("*").order("match_date")
+        supabase.from("matches").select("*").order("match_date"),
+        supabase.from("compositions").select("*, composition_players(player_id, position)").eq("status","published").order("published_at",{ascending:false})
       ]);
       if(roster.error) throw roster.error;
       if(cat.error) throw cat.error;
       if(team.error) throw team.error;
       if(match.error) throw match.error;
+      if(published.error) throw published.error;
+      setPublishedCompositions(published.data||[]);
       const rosterRows=roster.data||[];
       setPlayers(rosterRows);
       setCategories(cat.data||[]);
@@ -77,6 +85,77 @@ function App() {
   const playerChoices = players.filter(p=>!selectedMatch?.category_id || !categoryId(p) || categoryId(p)===selectedMatch.category_id);
   const attendanceForMatch = attendance.filter(a=>a.match_id===chosenMatch);
   const statusOf = id => attendanceForMatch.find(a=>a.player_id===id)?.status;
+  const presentPlayers = players
+    .filter(p=>(!selectedMatch?.category_id || categoryId(p)===selectedMatch.category_id) && statusOf(playerId(p))==="present")
+    .sort((a,b)=>playerName(a).localeCompare(playerName(b),"fr"));
+
+  async function loadComposition(matchId=chosenMatch){
+    if(!session || !matchId)return;
+    const match=matches.find(m=>m.id===matchId);
+    if(!match?.team_id){setCurrentComposition(null);setCompositionPlayerIds([]);setCompositionNotes("");return;}
+    setCompositionLoading(true);setError("");
+    try{
+      const {data: rows,error:e}=await supabase.from("compositions").select("*").eq("match_id",matchId).eq("team_id",match.team_id).order("version",{ascending:false});
+      if(e)throw e;
+      const draft=(rows||[]).find(c=>c.status==="draft");
+      const chosen=draft || (rows||[]).find(c=>c.status==="published") || null;
+      setCurrentComposition(chosen);
+      if(chosen){
+        const {data: cp,error:cpError}=await supabase.from("composition_players").select("player_id, position").eq("composition_id",chosen.id).order("position");
+        if(cpError)throw cpError;
+        setCompositionPlayerIds((cp||[]).map(x=>x.player_id));
+        setCompositionNotes(chosen.notes||"");
+      }else{setCompositionPlayerIds([]);setCompositionNotes("");}
+    }catch(e){setError(e.message||"Impossible de charger la composition.");}
+    finally{setCompositionLoading(false);}
+  }
+
+  React.useEffect(()=>{
+    if(tab==="admin" && session && adminSection==="compositions" && chosenMatch){loadComposition(chosenMatch);}
+  },[tab,session,adminSection,chosenMatch,matches]);
+
+  function toggleCompositionPlayer(id){
+    setCompositionPlayerIds(ids=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id]);
+  }
+  function moveCompositionPlayer(id,direction){
+    setCompositionPlayerIds(ids=>{
+      const index=ids.indexOf(id), next=index+direction;
+      if(index<0||next<0||next>=ids.length)return ids;
+      const copy=[...ids];[copy[index],copy[next]]=[copy[next],copy[index]];return copy;
+    });
+  }
+
+  async function saveComposition(publish=false){
+    if(!selectedMatch?.team_id){setError("La rencontre choisie n'a pas d'équipe associée.");return;}
+    if(compositionPlayerIds.length===0){setError("Sélectionne au moins un joueur pour composer l'équipe.");return;}
+    setBusy(true);setError("");setNotice("");
+    try{
+      let composition=currentComposition;
+      if(!composition || composition.status!=="draft"){
+        const {data: versions,error:versionError}=await supabase.from("compositions").select("version").eq("match_id",chosenMatch).eq("team_id",selectedMatch.team_id).order("version",{ascending:false}).limit(1);
+        if(versionError)throw versionError;
+        const nextVersion=(versions?.[0]?.version||0)+1;
+        const {data:created,error:createError}=await supabase.from("compositions").insert({match_id:chosenMatch,team_id:selectedMatch.team_id,version:nextVersion,status:"draft",notes:compositionNotes.trim()||null}).select().single();
+        if(createError)throw createError;
+        composition=created;
+      }else{
+        const {error:updateError}=await supabase.from("compositions").update({notes:compositionNotes.trim()||null}).eq("id",composition.id);
+        if(updateError)throw updateError;
+        const {error:deletePlayersError}=await supabase.from("composition_players").delete().eq("composition_id",composition.id);
+        if(deletePlayersError)throw deletePlayersError;
+      }
+      const rows=compositionPlayerIds.map((player_id,index)=>({composition_id:composition.id,player_id,position:index+1}));
+      const {error:insertError}=await supabase.from("composition_players").insert(rows);
+      if(insertError)throw insertError;
+      if(publish){
+        const {error:publishError}=await supabase.from("compositions").update({status:"published",published_at:new Date().toISOString()}).eq("id",composition.id);
+        if(publishError)throw publishError;
+        setNotice("Composition publiée. Les joueurs peuvent maintenant la consulter.");
+      }else setNotice("Brouillon de composition enregistré.");
+      await loadComposition(chosenMatch);
+    }catch(e){setError(e.message||"Erreur lors de l'enregistrement de la composition.");}
+    finally{setBusy(false);}
+  }
 
   async function submitAttendance(value){
     if(!chosenMatch || !chosenPlayer){setError("Choisis d'abord un match et ton nom.");return;}
@@ -218,6 +297,11 @@ function App() {
         <div className="choice-row"><button disabled={busy||!chosenMatch||!chosenPlayer} className="present" onClick={()=>submitAttendance("present")}><CheckCircle2/> Présent</button><button disabled={busy||!chosenMatch||!chosenPlayer} className="absent" onClick={()=>submitAttendance("absent")}><XCircle/> Absent</button></div>
         <p className="hint">Tu peux modifier ta réponse en revenant sur cette page.</p>
       </section>}
+      {tab==="public"&&publishedCompositions.length>0&&<section className="panel">
+        <h3><Users size={18}/> Compositions publiées</h3>
+        <p className="muted">Les compositions confirmées par le responsable du club.</p>
+        <div className="attendance-list">{publishedCompositions.map(c=>{const m=matches.find(x=>x.id===c.match_id);const team=teams.find(x=>x.id===c.team_id);const ids=(c.composition_players||[]).sort((a,b)=>a.position-b.position);return <div className="person" key={c.id}><div><b>{team?.name||"Équipe"}{m?` contre ${m.opponent}`:""}</b><p className="muted">{m?new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR"):""} · Version {c.version}</p>{ids.map((entry,i)=><div key={entry.player_id}>{i+1}. {players.find(p=>playerId(p)===entry.player_id)?playerName(players.find(p=>playerId(p)===entry.player_id)):"Joueur"}</div>)}{c.notes&&<p className="hint">{c.notes}</p>}</div></div>})}</div>
+      </section>}
       {tab==="admin"&&!session&&<section className="panel narrow"><div className="eyebrow">Accès sécurisé</div><h2>Espace responsable</h2><p className="muted">Connecte-toi avec ton compte administrateur Supabase.</p><form onSubmit={signIn}><label>Adresse e-mail<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="adresse@email.fr"/></label><label>Mot de passe<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button className="primary full" disabled={busy}>Se connecter</button></form></section>}
       {tab==="admin"&&session&&<>
         {adminSection==="home" ? (
@@ -289,10 +373,24 @@ function App() {
               <h3><ShieldCheck size={18}/> Équipes du club</h3>
               {teams.length===0 ? <p className="muted">Aucune équipe enregistrée.</p> : <div className="attendance-list">{teams.map(t=><div className="person" key={t.id}><b>{t.name}</b><span className="muted">{categories.find(c=>c.id===t.category_id)?.name||"Catégorie non renseignée"}</span></div>)}</div>}
             </section>}
-            {adminSection==="compositions"&&<section className="panel">
-              <h3><Users size={18}/> Compositions des équipes</h3>
-              <p className="muted">Cette rubrique est créée. La gestion et la préparation des compositions seront ajoutées dans une prochaine étape.</p>
-            </section>}
+            {adminSection==="compositions"&&<>
+              <section className="panel">
+                <h3><Users size={18}/> Préparer une composition</h3>
+                {matches.length===0 ? <p className="muted">Aucune rencontre programmée. Ajoute d'abord un match dans la rubrique Rencontres.</p> : <>
+                  <label>Rencontre<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
+                  {selectedMatch&&<div className="match-info"><b>{teams.find(t=>t.id===selectedMatch.team_id)?.name||"Équipe"} contre {selectedMatch.opponent}</b><span>{categories.find(c=>c.id===selectedMatch.category_id)?.name||"Catégorie"}</span></div>}
+                  {compositionLoading?<p className="muted">Chargement de la composition…</p>:<>
+                    {currentComposition&&<p className="hint">Composition existante : version {currentComposition.version} · {currentComposition.status==="draft"?"Brouillon":"Publiée"}. Enregistrer après modification mettra à jour le brouillon ou créera une nouvelle version si la composition est déjà publiée.</p>}
+                    <h3>Joueurs présents ({presentPlayers.length})</h3>
+                    {presentPlayers.length===0?<p className="muted">Aucun joueur n'a encore répondu « Présent » pour cette rencontre.</p>:<div className="attendance-list">{presentPlayers.map(p=><label className="person" key={playerId(p)}><span><input type="checkbox" checked={compositionPlayerIds.includes(playerId(p))} onChange={()=>toggleCompositionPlayer(playerId(p))}/> {playerName(p)}</span></label>)}</div>}
+                    <h3>Ordre de la composition ({compositionPlayerIds.length})</h3>
+                    {compositionPlayerIds.length===0?<p className="muted">Coche les joueurs retenus ci-dessus.</p>:<div className="attendance-list">{compositionPlayerIds.map((id,index)=>{const p=players.find(x=>playerId(x)===id);return <div className="person" key={id}><b>{index+1}. {p?playerName(p):"Joueur"}</b><span><button type="button" className="ghost" disabled={busy||index===0} onClick={()=>moveCompositionPlayer(id,-1)}>↑</button> <button type="button" className="ghost" disabled={busy||index===compositionPlayerIds.length-1} onClick={()=>moveCompositionPlayer(id,1)}>↓</button></span></div>})}</div>}
+                    <label>Notes (facultatif)<textarea rows="3" value={compositionNotes} onChange={e=>setCompositionNotes(e.target.value)} placeholder="Informations pour l'équipe…"/></label>
+                    <div className="choice-row"><button className="primary" disabled={busy||compositionLoading||compositionPlayerIds.length===0} onClick={()=>saveComposition(false)}>Enregistrer le brouillon</button><button className="present" disabled={busy||compositionLoading||compositionPlayerIds.length===0} onClick={()=>saveComposition(true)}>Publier la composition</button></div>
+                  </>}
+                </>}
+              </section>
+            </>}
           </>
         )}
       </>}
