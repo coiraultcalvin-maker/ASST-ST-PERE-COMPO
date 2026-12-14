@@ -11,6 +11,7 @@ const supabase = url && key ? createClient(url, key) : null;
 function App() {
   const [session,setSession] = React.useState(null);
   const [tab,setTab] = React.useState("public");
+  const [adminSection,setAdminSection] = React.useState("home");
   const [loading,setLoading] = React.useState(true);
   const [busy,setBusy] = React.useState(false);
   const [error,setError] = React.useState("");
@@ -218,45 +219,82 @@ function App() {
         <p className="hint">Tu peux modifier ta réponse en revenant sur cette page.</p>
       </section>}
       {tab==="admin"&&!session&&<section className="panel narrow"><div className="eyebrow">Accès sécurisé</div><h2>Espace responsable</h2><p className="muted">Connecte-toi avec ton compte administrateur Supabase.</p><form onSubmit={signIn}><label>Adresse e-mail<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="adresse@email.fr"/></label><label>Mot de passe<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button className="primary full" disabled={busy}>Se connecter</button></form></section>}
-      {tab==="admin"&&session&&<><section className="panel"><div className="section-title"><div><div className="eyebrow">Administration</div><h2>Tableau de bord</h2></div><span className="connected">Connecté : {session.user.email}</span></div><div className="stats"><div><b>{players.length}</b><span>joueurs visibles</span></div><div><b>{teams.length}</b><span>équipes</span></div><div><b>{matches.length}</b><span>matchs</span></div></div></section>
-        <section className="panel"><h3><ClipboardList size={18}/> Réponses des joueurs</h3><label>Match<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {m.opponent}</option>)}</select></label><div className="attendance-list">{players.map((p,i)=>{const s=statusOf(playerId(p));return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className={s==="present"?"pill green":s==="absent"?"pill red":"pill"}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div></section>
-        <section className="panel"><h3><Users size={18}/> Ajouter un joueur</h3><form className="inline-form" onSubmit={addPlayer}><input value={newPlayer} onChange={e=>setNewPlayer(e.target.value)} placeholder="Prénom du joueur"/><button className="primary" disabled={busy}><Plus size={16}/> Ajouter</button></form></section>
-        <section className="panel"><h3><CalendarDays size={18}/> Ajouter un match</h3><form onSubmit={addMatch}><div className="form-grid"><label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label><label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label><label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label><label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label></div><button className="primary" disabled={busy}>Créer le match</button></form></section>
-     
-<section className="panel">
-  <h3><CalendarDays size={18}/> Rencontres programmées</h3>
-
-  {matches.length === 0 ? (
-    <p className="muted">Aucune rencontre programmée.</p>
-  ) : (
-    <div className="attendance-list">
-      {matches.map(m => (
-        <div className="person" key={m.id}>
-          <div>
-            <b>
-              {teams.find(t => t.id === m.team_id)?.name || "Équipe"}
-              {" contre "}
-              {m.opponent}
-            </b>
-            <p className="muted">
-              {new Date(m.match_date + "T12:00:00").toLocaleDateString("fr-FR")}
-              {m.match_time ? " · " + m.match_time : ""}
-            </p>
-          </div>
-
-          <button
-            className="absent"
-            disabled={busy}
-            onClick={() => deleteMatch(m.id)}
-          >
-            <Trash2 size={16}/> Supprimer
-          </button>
-        </div>
-      ))}
-    </div>
-  )}
-</section>
-
+      {tab==="admin"&&session&&<>
+        {adminSection==="home" ? (
+          <>
+            <section className="panel">
+              <div className="section-title">
+                <div><div className="eyebrow">Administration</div><h2>Tableau de bord</h2></div>
+                <span className="connected">Connecté : {session.user.email}</span>
+              </div>
+              <div className="stats">
+                <div><b>{players.length}</b><span>joueurs visibles</span></div>
+                <div><b>{teams.length}</b><span>équipes</span></div>
+                <div><b>{matches.length}</b><span>matchs</span></div>
+              </div>
+            </section>
+            <section className="panel">
+              <h3>Que souhaites-tu gérer ?</h3>
+              <div className="admin-cards">
+                <button className="admin-card" onClick={()=>setAdminSection("players")}><Users size={26}/><b>Joueurs</b><span>Consulter et ajouter les joueurs</span></button>
+                <button className="admin-card" onClick={()=>setAdminSection("matches")}><CalendarDays size={26}/><b>Rencontres</b><span>Ajouter et supprimer les matchs</span></button>
+                <button className="admin-card" onClick={()=>setAdminSection("attendance")}><ClipboardList size={26}/><b>Présences</b><span>Voir les réponses des joueurs</span></button>
+                <button className="admin-card" onClick={()=>setAdminSection("teams")}><ShieldCheck size={26}/><b>Équipes</b><span>Consulter les équipes du club</span></button>
+                <button className="admin-card" onClick={()=>setAdminSection("compositions")}><Users size={26}/><b>Compositions</b><span>Préparer les compositions</span></button>
+              </div>
+            </section>
+          </>
+        ) : (
+          <>
+            <section className="panel admin-section-heading">
+              <button className="ghost admin-back" onClick={()=>setAdminSection("home")}>← Retour aux rubriques</button>
+              <div className="eyebrow">Administration du club</div>
+              <h2>{({players:"Joueurs",matches:"Rencontres",attendance:"Présences",teams:"Équipes",compositions:"Compositions"})[adminSection]}</h2>
+            </section>
+            {adminSection==="players"&&<>
+              <section className="panel">
+                <h3><Users size={18}/> Ajouter un joueur</h3>
+                <form className="inline-form" onSubmit={addPlayer}><input value={newPlayer} onChange={e=>setNewPlayer(e.target.value)} placeholder="Prénom du joueur"/><button className="primary" disabled={busy}><Plus size={16}/> Ajouter</button></form>
+              </section>
+              <section className="panel">
+                <h3>Effectif du club ({players.length})</h3>
+                <div className="attendance-list">{players.map((p,i)=><div className="person" key={playerId(p)||i}><b>{playerName(p)}</b></div>)}</div>
+              </section>
+            </>}
+            {adminSection==="matches"&&<>
+              <section className="panel">
+                <h3><CalendarDays size={18}/> Ajouter un match</h3>
+                <form onSubmit={addMatch}><div className="form-grid">
+                  <label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+                  <label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label>
+                  <label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label>
+                  <label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label>
+                </div><button className="primary" disabled={busy}>Créer le match</button></form>
+              </section>
+              <section className="panel">
+                <h3><CalendarDays size={18}/> Rencontres programmées</h3>
+                {matches.length===0 ? <p className="muted">Aucune rencontre programmée.</p> : <div className="attendance-list">
+                  {matches.map(m=><div className="person" key={m.id}><div><b>{teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</b><p className="muted">{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")}{m.match_time?" · "+m.match_time:""}</p></div><button className="absent" disabled={busy} onClick={()=>deleteMatch(m.id)}><Trash2 size={16}/> Supprimer</button></div>)}
+                </div>}
+              </section>
+            </>}
+            {adminSection==="attendance"&&<section className="panel">
+              <h3><ClipboardList size={18}/> Réponses des joueurs</h3>
+              {matches.length===0 ? <p className="muted">Aucun match programmé.</p> : <>
+                <label>Match<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{matches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {m.opponent}</option>)}</select></label>
+                <div className="attendance-list">{players.map((p,i)=>{const s=statusOf(playerId(p));return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className={s==="present"?"pill green":s==="absent"?"pill red":"pill"}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div>
+              </>}
+            </section>}
+            {adminSection==="teams"&&<section className="panel">
+              <h3><ShieldCheck size={18}/> Équipes du club</h3>
+              {teams.length===0 ? <p className="muted">Aucune équipe enregistrée.</p> : <div className="attendance-list">{teams.map(t=><div className="person" key={t.id}><b>{t.name}</b><span className="muted">{categories.find(c=>c.id===t.category_id)?.name||"Catégorie non renseignée"}</span></div>)}</div>}
+            </section>}
+            {adminSection==="compositions"&&<section className="panel">
+              <h3><Users size={18}/> Compositions des équipes</h3>
+              <p className="muted">Cette rubrique est créée. La gestion et la préparation des compositions seront ajoutées dans une prochaine étape.</p>
+            </section>}
+          </>
+        )}
       </>}
       <footer>ASTT ST PERE COMPO · Application du club</footer>
     </main>
