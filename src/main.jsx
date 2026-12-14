@@ -27,6 +27,8 @@ function App() {
   const [compositionLoading,setCompositionLoading] = React.useState(false);
   const [burnWarnings,setBurnWarnings] = React.useState([]);
   const [burnChecking,setBurnChecking] = React.useState(false);
+  const [burnRecords,setBurnRecords] = React.useState([]);
+  const [burnCategoryFilter,setBurnCategoryFilter] = React.useState("all");
   const [publishedCompositions,setPublishedCompositions] = React.useState([]);
   const [chosenMatch,setChosenMatch] = React.useState("");
   const [chosenPlayer,setChosenPlayer] = React.useState("");
@@ -73,8 +75,15 @@ function App() {
       if(!chosenMatch && match.data?.length) setChosenMatch(match.data[0].id);
       if(!chosenPlayer && rosterRows.length) setChosenPlayer(rosterRows[0].player_id || rosterRows[0].id);
       if(session){
-        const a=await supabase.from("attendance").select("*");
+        const [a,b]=await Promise.all([
+          supabase.from("attendance").select("*"),
+          supabase.from("burn_match_records").select("*").order("match_date",{ascending:false})
+        ]);
         if(!a.error)setAttendance(a.data||[]);
+        if(b.error)throw b.error;
+        setBurnRecords(b.data||[]);
+      } else {
+        setBurnRecords([]);
       }
     } catch(e){setError(e.message||"Impossible de charger les données.");}
     finally{setLoading(false);}
@@ -329,6 +338,26 @@ function App() {
     }
   }
 
+  async function resetBurnRecords({categoryId=null,playerId=null}={}){
+    const scope=playerId
+      ? `ce joueur dans le groupe sélectionné`
+      : categoryId
+        ? `tous les joueurs du groupe ${categories.find(c=>c.id===categoryId)?.name||"sélectionné"}`
+        : "tous les joueurs et tous les groupes";
+    if(!window.confirm(`Confirmer la remise à zéro de ${scope} ? Les anciennes rencontres seront archivées et resteront consultables dans l'historique.`))return;
+    setBusy(true);setError("");setNotice("");
+    try{
+      let query=supabase.from("burn_match_records").update({archived_at:new Date().toISOString()}).is("archived_at",null);
+      if(categoryId)query=query.eq("category_id",categoryId);
+      if(playerId)query=query.eq("player_id",playerId);
+      const {error:e}=await query;
+      if(e)throw e;
+      setNotice("Remise à zéro effectuée. L'historique a été conservé.");
+      await load();
+    }catch(e){setError(e.message||"Impossible de remettre les brûlages à zéro.");}
+    finally{setBusy(false);}
+  }
+
   async function deleteMatch(matchId) {
     const confirmed = window.confirm(
       "Veux-tu vraiment supprimer cette rencontre ? Les réponses et compositions associées seront également supprimées."
@@ -418,6 +447,7 @@ function App() {
                 <button className="admin-card" onClick={()=>setAdminSection("attendance")}><ClipboardList size={26}/><b>Présences</b><span>Voir les réponses des joueurs</span></button>
                 <button className="admin-card" onClick={()=>setAdminSection("teams")}><ShieldCheck size={26}/><b>Équipes</b><span>Consulter les équipes du club</span></button>
                 <button className="admin-card" onClick={()=>setAdminSection("compositions")}><Users size={26}/><b>Compositions</b><span>Préparer les compositions</span></button>
+                <button className="admin-card" onClick={()=>setAdminSection("burns")}><RefreshCw size={26}/><b>Brûlages et historique</b><span>Remises à zéro et archives</span></button>
               </div>
             </section>
           </>
@@ -426,7 +456,7 @@ function App() {
             <section className="panel admin-section-heading">
               <button className="ghost admin-back" onClick={()=>setAdminSection("home")}>← Retour aux rubriques</button>
               <div className="eyebrow">Administration du club</div>
-              <h2>{({players:"Joueurs",matches:"Rencontres",attendance:"Présences",teams:"Équipes",compositions:"Compositions"})[adminSection]}</h2>
+              <h2>{({players:"Joueurs",matches:"Rencontres",attendance:"Présences",teams:"Équipes",compositions:"Compositions",burns:"Brûlages et historique"})[adminSection]}</h2>
             </section>
             {adminSection==="players"&&<>
               <section className="panel">
@@ -492,6 +522,46 @@ function App() {
                     </div>
                   </div>;
                 })}</div>}
+              </section>
+            </>}
+            {adminSection==="burns"&&<>
+              <section className="panel">
+                <h3><RefreshCw size={18}/> Remise à zéro des brûlages</h3>
+                <p className="muted">Une remise à zéro archive les participations actives sans les supprimer. Les archives restent visibles ci-dessous et ne comptent plus dans les prochaines alertes.</p>
+                <button className="absent" disabled={busy||burnRecords.filter(r=>!r.archived_at).length===0} onClick={()=>resetBurnRecords()}>
+                  Réinitialiser tous les joueurs et tous les groupes
+                </button>
+              </section>
+              <section className="panel">
+                <h3>Remise à zéro par groupe ou par joueur</h3>
+                <label>Groupe de compétition<select value={burnCategoryFilter} onChange={e=>setBurnCategoryFilter(e.target.value)}><option value="all">Tous les groupes</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+                {burnCategoryFilter!=="all"&&<>
+                  <button className="absent" disabled={busy||!burnRecords.some(r=>r.category_id===burnCategoryFilter&&!r.archived_at)} onClick={()=>resetBurnRecords({categoryId:burnCategoryFilter})}>Réinitialiser tous les joueurs de ce groupe</button>
+                  <h3>Remettre à zéro un joueur</h3>
+                  <div className="attendance-list">
+                    {[...new Map(burnRecords.filter(r=>r.category_id===burnCategoryFilter&&!r.archived_at).map(r=>[r.player_id,r])).values()].map(r=>{
+                      const player=players.find(p=>playerId(p)===r.player_id);
+                      return <div className="person" key={r.player_id}><b>{player?playerName(player):"Joueur"}</b><button className="absent" disabled={busy} onClick={()=>resetBurnRecords({categoryId:burnCategoryFilter,playerId:r.player_id})}>Réinitialiser</button></div>;
+                    })}
+                    {!burnRecords.some(r=>r.category_id===burnCategoryFilter&&!r.archived_at)&&<p className="muted">Aucun brûlage actif dans ce groupe.</p>}
+                  </div>
+                </>}
+              </section>
+              <section className="panel">
+                <h3>Historique des participations ({burnRecords.length})</h3>
+                {burnRecords.length===0?<p className="muted">Aucune participation enregistrée pour le moment.</p>:<div className="attendance-list">
+                  {burnRecords.filter(r=>burnCategoryFilter==="all"||r.category_id===burnCategoryFilter).map(r=>{
+                    const player=players.find(p=>playerId(p)===r.player_id);
+                    const team=teams.find(t=>t.id===r.team_id);
+                    const category=categories.find(c=>c.id===r.category_id);
+                    return <div className="person" key={r.id}>
+                      <div><b>{player?playerName(player):"Joueur"} · {r.division_rank?`Division rang ${r.division_rank}`:(team?.name||"Équipe")}</b>
+                        <p className="muted">{category?.name||"Groupe"} · {new Date(r.match_date+"T12:00:00").toLocaleDateString("fr-FR")}</p>
+                        <span className={r.archived_at?"pill":"pill green"}>{r.archived_at?`Archivé le ${new Date(r.archived_at).toLocaleDateString("fr-FR")}`:"Actif"}</span>
+                      </div>
+                    </div>;
+                  })}
+                </div>}
               </section>
             </>}
             {adminSection==="compositions"&&<>
