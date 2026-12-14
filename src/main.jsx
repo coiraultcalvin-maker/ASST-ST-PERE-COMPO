@@ -631,7 +631,7 @@ function App() {
               <h3><ClipboardList size={18}/> Réponses des joueurs</h3>
               {upcomingMatches.length===0 ? <p className="muted">Aucun match à venir.</p> : <>
                 <label>Match<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{upcomingMatches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {m.opponent}</option>)}</select></label>
-                <div className="attendance-list">{players.map((p,i)=>{const s=statusOf(playerId(p));return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className={s==="present"?"pill green":s==="absent"?"pill red":"pill"}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div>
+                <div className="attendance-list">{players.filter(p=>p.active!==false).map((p,i)=>{const s=statusOf(playerId(p));const badgeStyle=s==="present"?{backgroundColor:"#e1f7e9",color:"#176b37"}:s==="absent"?{backgroundColor:"#ffe5e5",color:"#a32626"}:{backgroundColor:"#fff0cf",color:"#805000"};return <div className="person" key={playerId(p)||i}><b>{playerName(p)}</b><span className="pill" style={badgeStyle}>{s==="present"?"Présent":s==="absent"?"Absent":"Sans réponse"}</span></div>})}</div>
               </>}
             </section>}
             {adminSection==="teams"&&<>
