@@ -514,62 +514,46 @@ function App() {
         <div className="choice-row"><button disabled={busy||!chosenMatch||!chosenPlayer} className="present" onClick={()=>submitAttendance("present")}><CheckCircle2/> Présent</button><button disabled={busy||!chosenMatch||!chosenPlayer} className="absent" onClick={()=>submitAttendance("absent")}><XCircle/> Absent</button></div>
         <p className="hint">Tu peux modifier ta réponse en revenant sur cette page.</p>
       </section>}
-      {tab==="public"&&(()=>{
-        const publicMatches=matches.filter(m=>m.match_date>=todayLocal).sort((a,b)=>a.match_date.localeCompare(b.match_date));
-        const categoryOrder=["Seniors","Féminines","Jeunes"];
-        const publicCategories=[...categories].sort((a,b)=>{
-          const ai=categoryOrder.indexOf(a.name), bi=categoryOrder.indexOf(b.name);
-          return (ai<0?99:ai)-(bi<0?99:bi) || a.name.localeCompare(b.name);
-        });
-        const cardStyle={border:"1px solid #d8e1ed",borderRadius:16,padding:16,background:"#fff",boxShadow:"0 3px 12px rgba(18,45,80,.06)",minWidth:0};
-        const metaStyle={display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",fontSize:14,color:"#334155"};
-        return <section className="panel" style={{padding:18}}>
-          <div style={{textAlign:"center",marginBottom:22}}>
-            <h2 style={{marginBottom:5}}>Les compositions du club</h2>
-            <p className="muted" style={{margin:0}}>Compositions publiées pour les prochaines rencontres</p>
-          </div>
-          {publicMatches.length===0 ? <div style={{...cardStyle,textAlign:"center",padding:24}}><CalendarDays size={28} color="#64748b"/><h3>Aucune rencontre à venir</h3><p className="muted">Les prochaines compositions apparaîtront ici dès leur publication.</p></div> : publicCategories.map(category=>{
-            const categoryTeams=teams.filter(t=>t.active!==false && t.category_id===category.id);
-            const categoryMatches=publicMatches.filter(m=>m.category_id===category.id || categoryTeams.some(t=>t.id===m.team_id));
-            if(!categoryMatches.length)return null;
-            return <section key={category.id} style={{marginBottom:24}}>
-              <div style={{display:"flex",alignItems:"center",gap:10,padding:"11px 14px",borderRadius:12,marginBottom:12,background:category.name==="Seniors"?"#e7f0ff":category.name==="Féminines"?"#f8e8f6":"#e5f5ec",color:"#15365d"}}>
-                <h3 style={{margin:0,fontSize:20}}>{category.name}</h3><span style={{fontSize:13,opacity:.8}}>({categoryTeams.length} {categoryTeams.length>1?"équipes":"équipe"})</span>
-              </div>
-              <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,290px),1fr))",gap:12}}>
-                {categoryMatches.map(m=>{
-                  const team=teams.find(t=>t.id===m.team_id);
-                  const comp=publishedCompositions.find(c=>c.match_id===m.id&&c.team_id===m.team_id);
-                  const division=m.division_name||team?.name||"Équipe";
-                  const ids=comp?(comp.composition_players||[]).slice().sort((a,b)=>(a.position||0)-(b.position||0)):[];
-                  const matchDate=new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric",month:"long"});
-                  return <article key={m.id} style={{...cardStyle,border:comp?"2px solid #20a45a":"1px solid #d8e1ed"}}>
-                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:10}}>
-                      <span style={{background:"#123d70",color:"white",fontWeight:800,padding:"7px 13px",borderRadius:9,fontSize:16}}>{division}</span>
-                      <span style={{background:comp?"#dcfce7":"#fff0cc",color:comp?"#166534":"#925b00",fontWeight:700,padding:"6px 10px",borderRadius:20,fontSize:12,whiteSpace:"nowrap"}}>{comp?"✓ Publiée":"◷ En attente"}</span>
+      {tab==="public"&&<section className="panel" style={{padding:24}}>
+        <div style={{textAlign:"center",marginBottom:24}}>
+          <h2 style={{marginBottom:6}}>Les compositions du club</h2>
+          <p className="muted" style={{margin:0}}>Compositions publiées pour les prochaines rencontres</p>
+        </div>
+        {(["Seniors","Féminines","Jeunes"].map(name=>categories.find(c=>(c.name||"").toLowerCase()===name.toLowerCase())).filter(Boolean)).map((category,categoryIndex)=>{
+          const categoryTeams=teams.filter(t=>t.active!==false&&t.category_id===category.id).sort((a,b)=>(a.division_rank||99)-(b.division_rank||99));
+          const tint=categoryIndex===0?{bg:"#e8f0ff",fg:"#174b91"}:categoryIndex===1?{bg:"#f9e8fb",fg:"#812b82"}:{bg:"#e4f6ed",fg:"#167447"};
+          return <section key={category.id} style={{marginBottom:24,border:"1px solid #e1e8f0",borderRadius:18,overflow:"hidden",background:"#fff"}}>
+            <div style={{background:tint.bg,color:tint.fg,padding:"13px 18px",fontWeight:800,fontSize:20}}>{category.name} <span style={{fontWeight:500,fontSize:14}}>({categoryTeams.length} {categoryTeams.length>1?"équipes":"équipe"})</span></div>
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,290px),1fr))",gap:12,padding:12}}>
+              {categoryTeams.map(team=>{
+                const teamMatches=upcomingMatches.filter(m=>m.team_id===team.id);
+                if(teamMatches.length===0)return <article key={team.id} style={{border:"1px solid #dce3eb",borderRadius:14,padding:16,background:"#fbfcfe"}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8}}><strong style={{background:"#123d70",color:"white",borderRadius:9,padding:"6px 13px"}}>{team.name}</strong><span style={{fontSize:12,color:"#64748b"}}>Aucune rencontre</span></div>
+                  <p className="muted" style={{margin:"14px 0 0"}}>Aucune rencontre programmée pour cette équipe.</p>
+                </article>;
+                return teamMatches.map(m=>{
+                  const composition=publishedCompositions.find(c=>c.match_id===m.id&&c.team_id===team.id);
+                  const ids=(composition?.composition_players||[]).slice().sort((a,b)=>(a.position||0)-(b.position||0));
+                  return <article key={`${team.id}-${m.id}`} style={{border:`1.5px solid ${composition?"#16a34a":"#cbd5e1"}`,borderRadius:14,padding:16,background:"#fff",boxShadow:"0 2px 8px rgba(15,35,60,.05)"}}>
+                    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+                      <strong style={{background:"#123d70",color:"white",borderRadius:9,padding:"6px 13px"}}>{m.division_name||team.name}</strong>
+                      <span style={{background:composition?"#dcfce7":"#fef3c7",color:composition?"#166534":"#92400e",borderRadius:20,padding:"6px 10px",fontWeight:700,fontSize:12}}>{composition?"✓ Publiée":"◷ En attente"}</span>
                     </div>
-                    <h3 style={{fontSize:19,margin:"4px 0 10px",color:"#14243a"}}>Contre {m.opponent}</h3>
-                    <div style={metaStyle}>
-                      <span style={{background:m.is_home===false?"#ffe4e8":"#dcfce7",color:m.is_home===false?"#9f1239":"#166534",padding:"5px 9px",borderRadius:18,fontWeight:700}}>{m.is_home===false?"⌖ À l'extérieur":"⌂ À domicile"}</span>
-                      <span>▦ {matchDate}{m.match_time?` · ${m.match_time.slice(0,5)}`:""}</span>
+                    <h3 style={{margin:"12px 0 8px",fontSize:19}}>vs {m.opponent}</h3>
+                    <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,flexWrap:"wrap",marginBottom:8}}>
+                      <span style={{background:m.is_home===false?"#ffe4e6":"#dcfce7",color:m.is_home===false?"#9f1239":"#166534",borderRadius:18,padding:"6px 10px",fontWeight:700,fontSize:13}}>{m.is_home===false?"📍 À l'extérieur":"⌂ À domicile"}</span>
+                      <span style={{fontSize:13,color:"#334155"}}>▦ {new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")}{m.match_time?` · ${m.match_time.slice(0,5)}`:""}</span>
                     </div>
-                    {m.is_home===false&&m.address&&<p style={{fontSize:13,color:"#64748b",margin:"8px 0 0"}}>Adresse : {m.address}</p>}
-                    <div style={{borderTop:"1px solid #e2e8f0",marginTop:13,paddingTop:12}}>
-                      {comp ? <>
-                        {ids.map((entry,i)=>{
-                          const player=players.find(p=>playerId(p)===entry.player_id);
-                          return <div key={entry.player_id} style={{padding:"3px 0",fontWeight:600,color:"#1e293b"}}>{i+1}. {player?playerName(player):"Joueur"}</div>;
-                        })}
-                        {comp.notes&&<p style={{background:"#f1f5f9",padding:10,borderRadius:8,fontSize:13,margin:"10px 0 0",color:"#334155"}}>{comp.notes}</p>}
-                      </> : <div style={{background:"#f1f5f9",borderRadius:10,padding:14,color:"#64748b",fontStyle:"italic",fontSize:14}}>Composition pas encore publiée.</div>}
-                    </div>
+                    {m.is_home===false&&m.address&&<p style={{fontSize:13,color:"#475569",margin:"4px 0 10px"}}>📍 {m.address}</p>}
+                    {composition?<><div style={{borderTop:"1px solid #e2e8f0",paddingTop:10,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(115px,1fr))",gap:"5px 12px"}}>{ids.map((entry,i)=>{const player=players.find(p=>playerId(p)===entry.player_id);return <div key={entry.player_id} style={{fontSize:14}}><strong>{i+1}.</strong> {player?playerName(player):"Joueur"}</div>})}</div>{composition.notes&&<div style={{marginTop:12,padding:10,borderRadius:9,background:"#f1f5f9",fontSize:13}}><strong>Commentaire de l'équipe :</strong><div>{composition.notes}</div></div>}</>:<div style={{marginTop:12,padding:14,borderRadius:10,background:"#f1f5f9",color:"#475569",fontSize:14}}>ⓘ Composition pas encore publiée.</div>}
                   </article>;
-                })}
-              </div>
-            </section>;
-          })}
-        </section>;
-      })()}
+                });
+              })}
+              {categoryTeams.length===0&&<p className="muted" style={{padding:8}}>Aucune équipe active dans cette catégorie.</p>}
+            </div>
+          </section>;
+        })}
+      </section>}
       {tab==="admin"&&!session&&<section className="panel narrow"><div className="eyebrow">Accès sécurisé</div><h2>Espace responsable</h2><p className="muted">Connecte-toi avec ton compte administrateur Supabase.</p><form onSubmit={signIn}><label>Adresse e-mail<input type="email" value={email} onChange={e=>setEmail(e.target.value)} required placeholder="adresse@email.fr"/></label><label>Mot de passe<input type="password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button className="primary full" disabled={busy}>Se connecter</button></form></section>}
       {tab==="admin"&&session&&<>
         {adminSection==="home" ? (
