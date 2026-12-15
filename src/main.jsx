@@ -421,7 +421,7 @@ function App() {
           opponent: newMatch.opponent.trim(),
           match_date: newMatch.match_date,
           match_time: newMatch.match_time || null,
-          is_home: true,
+          is_home: newMatch.is_home,
           status: "scheduled"
         });
 
@@ -525,7 +525,7 @@ function App() {
           const ids=(c.composition_players||[]).sort((a,b)=>a.position-b.position);
           return <div className="person" key={c.id}><div>
             <b>{division} · {category?.name||"Catégorie"}{m?` contre ${m.opponent}`:""}</b>
-            <p className="muted">{m?new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR"):""} · Version {c.version}</p>
+            <p className="muted">{m?new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR"):""}{m?.match_time?` · ${m.match_time}`:""} · {m?.is_home===false?"À l'extérieur":"À domicile"} · Version {c.version}</p>
             {ids.map((entry,i)=><div key={entry.player_id}>{i+1}. {players.find(p=>playerId(p)===entry.player_id)?playerName(players.find(p=>playerId(p)===entry.player_id)):"Joueur"}</div>)}
             {c.notes&&<p className="hint">{c.notes}</p>}
           </div></div>;
@@ -644,6 +644,7 @@ function App() {
                   <label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label>
                   <label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label>
                   <label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label>
+                  <label>Lieu de la rencontre<select required value={newMatch.is_home?"home":"away"} onChange={e=>setNewMatch(v=>({...v,is_home:e.target.value==="home"}))}><option value="home">À domicile</option><option value="away">À l'extérieur</option></select></label>
                 </div><button className="primary" disabled={busy}>Créer le match</button></form>
               </section>
               <section className="panel">
@@ -737,7 +738,7 @@ function App() {
                 <h3><Users size={18}/> Préparer une composition</h3>
                 {upcomingMatches.length===0 ? <p className="muted">Aucune rencontre à venir. Ajoute d'abord un match dans la rubrique Rencontres.</p> : <>
                   <label>Rencontre<select value={chosenMatch} onChange={e=>setChosenMatch(e.target.value)}>{upcomingMatches.map(m=><option key={m.id} value={m.id}>{new Date(m.match_date+"T12:00:00").toLocaleDateString("fr-FR")} · {teams.find(t=>t.id===m.team_id)?.name||"Équipe"} contre {m.opponent}</option>)}</select></label>
-                  {selectedMatch&&<div className="match-info"><b>{teams.find(t=>t.id===selectedMatch.team_id)?.name||"Équipe"} contre {selectedMatch.opponent}</b><span>{categories.find(c=>c.id===selectedMatch.category_id)?.name||"Catégorie"}</span></div>}
+                  {selectedMatch&&<div className="match-info"><b>{teams.find(t=>t.id===selectedMatch.team_id)?.name||"Équipe"} contre {selectedMatch.opponent}</b><span>{categories.find(c=>c.id===selectedMatch.category_id)?.name||"Catégorie"} · {selectedMatch.is_home===false?"À l'extérieur":"À domicile"}</span></div>}
                   {burnChecking&&<p className="hint">Vérification des règles de brûlage…</p>}
                   {burnWarnings.length>0&&<div className="alert error"><AlertCircle size={18}/><div><b>Attention : alerte de brûlage</b>{burnWarnings.map(w=><p key={w.playerId}>{w.name} : {w.higherMatches} matchs joués dans une division supérieure pendant cette phase. {w.message}</p>)}<p className="hint">Cette alerte est informative : elle ne bloque pas la sélection du joueur.</p></div></div>}
                   {compositionLoading?<p className="muted">Chargement de la composition…</p>:<>
