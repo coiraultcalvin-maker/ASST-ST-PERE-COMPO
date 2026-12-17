@@ -20,6 +20,7 @@ function App() {
   const [categories,setCategories] = React.useState([]);
   const [teams,setTeams] = React.useState([]);
   const [matches,setMatches] = React.useState([]);
+  const [matchDays,setMatchDays] = React.useState([]);
   const [attendance,setAttendance] = React.useState([]);
   const [compositionPlayerIds,setCompositionPlayerIds] = React.useState([]);
   const [compositionNotes,setCompositionNotes] = React.useState("");
@@ -46,7 +47,8 @@ function App() {
   const [playerCategoryDrafts,setPlayerCategoryDrafts] = React.useState({});
   const [editingPlayerId,setEditingPlayerId] = React.useState(null);
   const [playerNameDraft,setPlayerNameDraft] = React.useState("");
-  const [newMatch,setNewMatch] = React.useState({team_id:"",opponent:"",match_date:"",match_time:"",is_home:true});
+  const [newMatch,setNewMatch] = React.useState({team_id:"",match_day_id:"",opponent:"",match_time:"",is_home:true});
+  const [newMatchDay,setNewMatchDay] = React.useState({group:"shared",title:"J1",match_date:""});
 
   React.useEffect(()=>{
     if(!supabase){setLoading(false);setError("Configuration Supabase manquante. Ajoutez les variables VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY.");return;}
@@ -59,17 +61,19 @@ function App() {
     if(!supabase)return;
     setLoading(true);setError("");
     try {
-      const [roster,cat,team,match,published] = await Promise.all([
+      const [roster,cat,team,match,days,published] = await Promise.all([
         supabase.rpc("get_public_roster"),
         supabase.from("categories").select("*").order("name"),
         supabase.from("teams").select("*").order("name"),
         supabase.from("matches").select("*").order("match_date"),
+        supabase.from("match_days").select("*").order("match_date"),
         supabase.from("compositions").select("*, composition_players(player_id, position)").eq("status","published").order("published_at",{ascending:false})
       ]);
       if(roster.error) throw roster.error;
       if(cat.error) throw cat.error;
       if(team.error) throw team.error;
       if(match.error) throw match.error;
+      if(days.error) throw days.error;
       if(published.error) throw published.error;
       setPublishedCompositions(published.data||[]);
       const rosterRows=roster.data||[];
@@ -103,6 +107,7 @@ function App() {
       setCategories(cat.data||[]);
       setTeams(team.data||[]);
       setMatches(match.data||[]);
+      setMatchDays(days.data||[]);
       if(!chosenMatch && match.data?.length) setChosenMatch(match.data[0].id);
       if(!chosenPlayer && rosterRows.length) setChosenPlayer(rosterRows[0].player_id || rosterRows[0].id);
       if(session){
@@ -393,56 +398,53 @@ function App() {
     finally{setBusy(false);}
   }
   
+  async function addMatchDay(e){
+    e.preventDefault();
+    if(!newMatchDay.match_date){setError("Choisis une date pour cette journée.");return;}
+    setBusy(true);setError("");setNotice("");
+    try{
+      const normalized=name=>(name||"").toLocaleLowerCase("fr");
+      const youth=categories.find(c=>normalized(c.name).includes("jeun"));
+      const women=categories.find(c=>normalized(c.name).includes("fémin")||normalized(c.name).includes("femin"));
+      const seniors=categories.find(c=>normalized(c.name).includes("senior"));
+      let targets=[];
+      if(newMatchDay.group==="shared"){
+        if(!youth||!women)throw new Error("Impossible de retrouver les catégories Jeunes et Féminines.");
+        targets=[youth,women];
+      }else{
+        if(!seniors)throw new Error("Impossible de retrouver la catégorie Seniors.");
+        targets=[seniors];
+      }
+      const rows=targets.filter(c=>!matchDays.some(d=>d.category_id===c.id&&d.title===newMatchDay.title));
+      if(rows.length!==targets.length)throw new Error("Cette journée existe déjà dans l'un des calendriers. Choisis un autre numéro ou modifie la date existante.");
+      const {data,error:e2}=await supabase.from("match_days").insert(rows.map(c=>({category_id:c.id,match_date:newMatchDay.match_date,title:newMatchDay.title,notes:null}))).select();
+      if(e2)throw e2;
+      setMatchDays(current=>[...current,...(data||[])]);
+      setNotice(newMatchDay.group==="shared"?`${newMatchDay.title} ajoutée aux calendriers Jeunes et Féminines.`:`${newMatchDay.title} ajoutée au calendrier Seniors.`);
+      setNewMatchDay(v=>({...v,title:`J${Math.max(1,Number((v.title||"J0").replace(/\D/g,""))+1)}`,match_date:""}));
+      await load();
+    }catch(e2){setError(e2.message||"Impossible de programmer cette journée.");}
+    finally{setBusy(false);}
+  }
+
   async function addMatch(e) {
     e.preventDefault();
-    setBusy(true);
-    setError("");
-    setNotice("");
-
+    setBusy(true);setError("");setNotice("");
     try {
-      // Relire directement l'équipe choisie dans Supabase
-      const { data: team, error: teamError } = await supabase
-        .from("teams")
-        .select("id, category_id")
-        .eq("id", newMatch.team_id)
-        .single();
-
-      if (teamError) throw teamError;
-      if (!team || !team.category_id) {
-        throw new Error("Cette équipe n'a pas de catégorie associée.");
-      }
-
-      // Créer le match avec la catégorie réellement enregistrée
-      const { error: matchError } = await supabase
-        .from("matches")
-        .insert({
-          team_id: team.id,
-          category_id: team.category_id,
-          opponent: newMatch.opponent.trim(),
-          match_date: newMatch.match_date,
-          match_time: newMatch.match_time || null,
-          is_home: newMatch.is_home,
-          status: "scheduled"
-        });
-
-      if (matchError) throw matchError;
-
-      setNewMatch({
-        team_id: "",
-        opponent: "",
-        match_date: "",
-        match_time: "",
-        is_home: true
+      const {data:team,error:teamError}=await supabase.from("teams").select("id, category_id").eq("id",newMatch.team_id).single();
+      if(teamError)throw teamError;
+      const day=matchDays.find(d=>d.id===newMatch.match_day_id&&d.category_id===team.category_id);
+      if(!day)throw new Error("Choisis une journée du calendrier correspondant à cette équipe.");
+      const {error:matchError}=await supabase.from("matches").insert({
+        team_id:team.id,category_id:team.category_id,match_day_id:day.id,opponent:newMatch.opponent.trim(),
+        match_date:day.match_date,match_time:newMatch.match_time||null,is_home:newMatch.is_home,status:"scheduled"
       });
-
-      setNotice("Match ajouté.");
+      if(matchError)throw matchError;
+      setNewMatch({team_id:"",match_day_id:"",opponent:"",match_time:"",is_home:true});
+      setNotice("Rencontre créée et rattachée au calendrier.");
       await load();
-
-    } catch (error) {
-      setError(error.message || "Erreur lors de la création du match.");
-    } finally {
-      setBusy(false);
-    }
+    }catch(error){setError(error.message||"Erreur lors de la création du match.");}
+    finally{setBusy(false);}
   }
 
   async function resetBurnRecords({categoryId=null,playerId=null}={}){
@@ -661,14 +663,31 @@ function App() {
             </>}
             {adminSection==="matches"&&<>
               <section className="panel">
-                <h3><CalendarDays size={18}/> Ajouter un match</h3>
+                <h3><CalendarDays size={18}/> Programmer les dates de la saison</h3>
+                <p className="muted">Renseigne les journées à l'avance. Jeunes et Féminines partagent une seule saisie de date, mais restent affichés dans deux calendriers distincts.</p>
+                <form onSubmit={addMatchDay}><div className="form-grid">
+                  <label>Calendrier<select value={newMatchDay.group} onChange={e=>setNewMatchDay(v=>({...v,group:e.target.value}))}><option value="shared">Jeunes + Féminines (date commune)</option><option value="seniors">Seniors</option></select></label>
+                  <label>Journée<input required value={newMatchDay.title} onChange={e=>setNewMatchDay(v=>({...v,title:e.target.value.toUpperCase()}))} placeholder="J1"/></label>
+                  <label>Date<input type="date" required value={newMatchDay.match_date} onChange={e=>setNewMatchDay(v=>({...v,match_date:e.target.value}))}/></label>
+                </div><button className="primary" disabled={busy}>Enregistrer la date</button></form>
+                <div className="form-grid" style={{marginTop:18}}>
+                  {[
+                    {title:"Calendrier Jeunes",test:d=>categories.some(c=>c.id===d.category_id&&(c.name||"").toLocaleLowerCase("fr").includes("jeun"))},
+                    {title:"Calendrier Féminines",test:d=>categories.some(c=>c.id===d.category_id&&((c.name||"").toLocaleLowerCase("fr").includes("fémin")||(c.name||"").toLocaleLowerCase("fr").includes("femin")))},
+                    {title:"Calendrier Seniors",test:d=>categories.some(c=>c.id===d.category_id&&(c.name||"").toLocaleLowerCase("fr").includes("senior"))}
+                  ].map(cal=><div key={cal.title}><h3>{cal.title}</h3>{matchDays.filter(cal.test).sort((a,b)=>a.match_date.localeCompare(b.match_date)).map(d=><div className="person" key={d.id}><b>{d.title||"Journée"}</b><span>{new Date(d.match_date+"T12:00:00").toLocaleDateString("fr-FR")}</span></div>)}{matchDays.filter(cal.test).length===0?<p className="muted">Aucune date programmée.</p>:null}</div>)}
+                </div>
+              </section>
+              <section className="panel">
+                <h3><CalendarDays size={18}/> Créer une rencontre</h3>
+                <p className="muted">Choisis une équipe et une journée déjà programmée. Tu peux créer les rencontres progressivement.</p>
                 <form onSubmit={addMatch}><div className="form-grid">
-                  <label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value}))}><option value="">Choisir…</option>{teams.filter(t=>t.active!==false).map(t=><option key={t.id} value={t.id}>{t.name} ({categories.find(c=>c.id===t.category_id)?.name||"Catégorie"})</option>)}</select></label>
+                  <label>Équipe<select required value={newMatch.team_id} onChange={e=>setNewMatch(v=>({...v,team_id:e.target.value,match_day_id:""}))}><option value="">Choisir…</option>{teams.filter(t=>t.active!==false).map(t=><option key={t.id} value={t.id}>{t.name} ({categories.find(c=>c.id===t.category_id)?.name||"Catégorie"})</option>)}</select></label>
+                  <label>Journée<select required value={newMatch.match_day_id} onChange={e=>setNewMatch(v=>({...v,match_day_id:e.target.value}))}><option value="">Choisir une journée…</option>{matchDays.filter(d=>!newMatch.team_id||d.category_id===teams.find(t=>t.id===newMatch.team_id)?.category_id).sort((a,b)=>a.match_date.localeCompare(b.match_date)).map(d=><option key={d.id} value={d.id}>{d.title||"Journée"} · {new Date(d.match_date+"T12:00:00").toLocaleDateString("fr-FR")}</option>)}</select></label>
                   <label>Adversaire<input required value={newMatch.opponent} onChange={e=>setNewMatch(v=>({...v,opponent:e.target.value}))}/></label>
-                  <label>Date<input type="date" required value={newMatch.match_date} onChange={e=>setNewMatch(v=>({...v,match_date:e.target.value}))}/></label>
                   <label>Heure<input type="time" value={newMatch.match_time} onChange={e=>setNewMatch(v=>({...v,match_time:e.target.value}))}/></label>
                   <label>Lieu de la rencontre<select required value={newMatch.is_home?"home":"away"} onChange={e=>setNewMatch(v=>({...v,is_home:e.target.value==="home"}))}><option value="home">À domicile</option><option value="away">À l'extérieur</option></select></label>
-                </div><button className="primary" disabled={busy}>Créer le match</button></form>
+                </div><button className="primary" disabled={busy||!matchDays.length}>Créer le match</button></form>
               </section>
               <section className="panel">
                 <h3><CalendarDays size={18}/> Rencontres programmées</h3>
