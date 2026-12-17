@@ -460,6 +460,45 @@ function App() {
     finally{setBusy(false);}
   }
 
+  async function deleteMatchDay(day) {
+    const normalized = value => (value || "").toLocaleLowerCase("fr");
+    const categoryName = id => categories.find(c => c.id === id)?.name || "";
+    const isShared = normalized(categoryName(day.category_id)).includes("jeun") ||
+      normalized(categoryName(day.category_id)).includes("fémin") ||
+      normalized(categoryName(day.category_id)).includes("femin");
+    const pairedDays = matchDays.filter(d => d.title === day.title && d.match_date === day.match_date &&
+      (isShared
+        ? (normalized(categoryName(d.category_id)).includes("jeun") || normalized(categoryName(d.category_id)).includes("fémin") || normalized(categoryName(d.category_id)).includes("femin"))
+        : d.category_id === day.category_id));
+    const ids = pairedDays.map(d => d.id);
+    if (!ids.length) return;
+
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const { data: linkedMatches, error: checkError } = await supabase
+        .from("matches").select("id").in("match_day_id", ids);
+      if (checkError) throw checkError;
+      if ((linkedMatches || []).length) {
+        throw new Error("Cette date contient déjà une ou plusieurs rencontres. Supprime d'abord ces rencontres dans la rubrique Rencontres programmées, puis tu pourras supprimer la date. L'historique des brûlages est ainsi protégé.");
+      }
+
+      const label = `${day.title || "Journée"} du ${new Date(day.match_date + "T12:00:00").toLocaleDateString("fr-FR")}`;
+      if (!window.confirm(`Supprimer ${label}${isShared ? " des calendriers Jeunes et Féminines" : " du calendrier"} ? Les réponses de disponibilité associées à cette date seront également supprimées.`)) return;
+
+      const { error: dayError } = await supabase.from("match_days").delete().in("id", ids);
+      if (dayError) throw dayError;
+      const { error: responseError } = await supabase.from("match_day_attendance").delete()
+        .eq("group_key", isShared ? "shared" : "seniors")
+        .eq("match_title", day.title).eq("match_date", day.match_date);
+      if (responseError) throw responseError;
+
+      setNotice("Date supprimée du calendrier.");
+      await load();
+    } catch (e) {
+      setError(e.message || "Impossible de supprimer cette date.");
+    } finally { setBusy(false); }
+  }
+
   async function addMatch(e) {
     e.preventDefault();
     setBusy(true);setError("");setNotice("");
@@ -717,7 +756,7 @@ function App() {
                     {title:"Calendrier Jeunes",test:d=>categories.some(c=>c.id===d.category_id&&(c.name||"").toLocaleLowerCase("fr").includes("jeun"))},
                     {title:"Calendrier Féminines",test:d=>categories.some(c=>c.id===d.category_id&&((c.name||"").toLocaleLowerCase("fr").includes("fémin")||(c.name||"").toLocaleLowerCase("fr").includes("femin")))},
                     {title:"Calendrier Seniors",test:d=>categories.some(c=>c.id===d.category_id&&(c.name||"").toLocaleLowerCase("fr").includes("senior"))}
-                  ].map(cal=><div key={cal.title}><h3>{cal.title}</h3>{matchDays.filter(cal.test).sort((a,b)=>a.match_date.localeCompare(b.match_date)).map(d=><div className="person" key={d.id}><b>{d.title||"Journée"}</b><span>{new Date(d.match_date+"T12:00:00").toLocaleDateString("fr-FR")}</span></div>)}{matchDays.filter(cal.test).length===0?<p className="muted">Aucune date programmée.</p>:null}</div>)}
+                  ].map(cal=><div key={cal.title}><h3>{cal.title}</h3>{matchDays.filter(cal.test).sort((a,b)=>a.match_date.localeCompare(b.match_date)).map(d=><div className="person" key={d.id}><b>{d.title||"Journée"}</b><span>{new Date(d.match_date+"T12:00:00").toLocaleDateString("fr-FR")}</span><button type="button" className="absent" disabled={busy} title="Supprimer cette date" onClick={()=>deleteMatchDay(d)}><Trash2 size={16}/> Supprimer</button></div>)}{matchDays.filter(cal.test).length===0?<p className="muted">Aucune date programmée.</p>:null}</div>)}
                 </div>
               </section>
               <section className="panel">
